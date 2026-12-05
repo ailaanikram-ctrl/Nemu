@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2132E1"/><path d="M154 380V132M358 380V132M154 132L358 380" stroke="#fff" stroke-width="62" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M368 118c0-40 34-64 78-60-2 44-30 74-78 72z" fill="#34C759"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Nemu">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7770ff"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#g)"/>
+  <path d="M152 360V152h44l120 142V152h44v208h-44L196 218v142z" fill="#fff"/>
+</svg>

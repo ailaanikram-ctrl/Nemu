@@ -1,1 +1,12 @@
-{ "name": "nemu", "version": "4.0.0", "private": true, "scripts": { "test": "node --test tests/engine.test.js tests/server.test.mjs", "serve": "python3 -m http.server 8080" } }
+{
+  "name": "nemu",
+  "version": "1.0.0",
+  "description": "Tampal satu arahan, dapat tugasan yang jelas. PWA luar talian tanpa pelayan.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "test": "node --test interpreter.test.mjs",
+    "start": "python3 -m http.server 8000"
+  }
+}

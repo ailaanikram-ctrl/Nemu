@@ -1,27 +1,94 @@
 <!doctype html>
-<html lang="en">
+<html lang="ms">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#5B5CE2">
-<meta name="description" content="Nemu. Tell it once. Start when it matters.">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Nemu">
+<meta name="theme-color" content="#5b55e7">
+<meta name="description" content="Nemu: tampal satu arahan, dapat tugasan yang jelas. Berfungsi luar talian, data kekal dalam peranti anda.">
 <title>Nemu</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon.svg">
+<link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<div id="banner" aria-live="assertive"></div>
-<main id="view" aria-live="polite"></main>
-<nav id="nav" aria-label="Main"></nav>
-<div id="sheet" role="dialog" aria-modal="true"></div>
-<div id="toast" role="status"></div>
-<noscript><main><h1>Nemu needs JavaScript</h1><p>Turn JavaScript on to use Nemu.</p></main></noscript>
-<script src="engine.js"></script>
-<script src="app.js"></script>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="mark">N</span> Nemu</div>
+    <nav class="nav" aria-label="Navigasi utama">
+      <button data-view="capture">Faham</button>
+      <button data-view="today">Hari ini</button>
+      <button data-view="tasks">Tugasan</button>
+      <button data-view="settings">Tetapan</button>
+    </nav>
+    <p class="muted sm pad">Data anda kekal dalam peranti ini.</p>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <b id="pageTitle">Faham</b>
+      <span class="pill ok">Luar talian sedia</span>
+    </header>
+
+    <section id="capture" class="view active">
+      <div class="hero">
+        <h1>Satu tampalan.<br><span class="accent">Tugasan yang jelas.</span></h1>
+        <p class="muted">Tampal mesej kerja, nota atau fikiran. Nemu pecahkan jadi tugasan sebenar dan tidak sekali-kali mencipta tarikh yang anda tidak sebut.</p>
+      </div>
+
+      <div class="card">
+        <label for="input"><b>Arahan, mesej atau nota</b></label>
+        <textarea id="input" rows="7" placeholder="Contoh: Submit the daily sales update at 2 PM, 6 PM and 10 PM. Refer to the Daily Sales Record."></textarea>
+        <div class="tags">
+          <button class="btn ghost sm" data-sample="sales">Contoh jualan</button>
+          <button class="btn ghost sm" data-sample="roles">Mesej berperingkat</button>
+          <button class="btn ghost sm" data-sample="simple">Satu tugasan</button>
+          <button class="btn ghost sm" data-sample="vague">Tarikh kabur</button>
+          <button class="btn ghost sm" data-sample="malay">Bahasa Melayu</button>
+        </div>
+        <div class="actions">
+          <button class="btn ghost" id="clear">Kosongkan</button>
+          <span class="muted sm">Ctrl / &#8984; + Enter</span>
+          <button class="btn primary" id="understand">Faham teks ini</button>
+        </div>
+      </div>
+
+      <div id="preview"></div>
+    </section>
+
+    <section id="today" class="view">
+      <div class="hero"><h1>Hari ini</h1><p class="muted">Tindakan paling penting dahulu.</p></div>
+      <div id="todayList"></div>
+    </section>
+
+    <section id="tasks" class="view">
+      <div class="hero"><h1>Tugasan</h1></div>
+      <div id="counts" class="metrics"></div>
+      <div class="fields">
+        <label>Cari<input id="search" placeholder="Cari tugasan" type="search"></label>
+        <label>Tapis<select id="filter">
+          <option value="open">Belum siap</option>
+          <option value="done">Siap</option>
+          <option value="all">Semua</option>
+        </select></label>
+      </div>
+      <div id="taskList"></div>
+    </section>
+
+    <section id="settings" class="view">
+      <div class="hero"><h1>Tetapan</h1></div>
+      <div id="settingsBody"></div>
+    </section>
+  </main>
+</div>
+
+<nav class="mobilebar" aria-label="Navigasi">
+  <button data-view="capture">Faham</button>
+  <button data-view="today">Hari ini</button>
+  <button data-view="tasks">Tugasan</button>
+  <button data-view="settings">Tetapan</button>
+</nav>
+
+<script type="module" src="./app.js"></script>
 </body>
 </html>
