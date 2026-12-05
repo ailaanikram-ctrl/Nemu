@@ -1,522 +1,596 @@
 'use strict';
-/* ================= Nemu — parser (offline provider) =================
-   Pasted text is DATA. It is never executed or sent to privileged APIs. */
-const DAYS={sunday:0,monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6,ahad:0,isnin:1,selasa:2,rabu:3,khamis:4,jumaat:5,sabtu:6};
-const VERBS='check|compare|update|submit|send|buy|call|report|upload|reply|confirm|attend|register|fill|apply|follow|include|note|message|inspect|prepare|clean|wash|organi[sz]e|finish|print|ask|pay|book|email|write|read|study|revise|take|bring|make|get|go|meet|fix|order|pack|tell|review|complete|collect|pick|return|renew|cook|iron|do|beli|hantar|siapkan|telefon|bayar|cuci|kemas|ambil|tanya|semak|cetak|hubungi';
-const FILL=/\b(remind me to|remind me|i need to|i have to|i must|need to|have to|must|please|remember to|don'?t forget to|jangan lupa|kena|perlu|can you|could you)\b/ig;
-const TRIG=new RegExp('\\b(need to|have to|must|remember|please|make sure|remind|kena|perlu|jangan lupa|should|submit|due|hantar)\\b','i');
-const VSTART=new RegExp('^(?:'+VERBS+')\\b','i');
-const LA='(?=(?:'+VERBS+'|remember|after|once|i need|i have|please|selepas)\\b)';
-const SPLIT=new RegExp('(?:,\\s*)?\\s+(?:and then|then|and|dan|kemudian|lepas tu)\\s+'+LA+'|,\\s+'+LA,'i');
-const STEPS=[[/clean|tidy|kemas/,['Put dirty clothes in the basket','Pick up rubbish','Clear the bed','Put things back in place']],
-[/wash|cuci/,['Gather what needs washing','Start the wash']],[/check|inspect|compare|semak/,['Get what you need to check','Check the first item']],
-[/submit|hantar/,['Open the file','Look it over','Send it']],[/buy|beli|order/,['Write down what to buy','Get the first item']],
-[/call|telefon|hubungi/,['Open the contact','Press call']],[/message|update|send|email|tell|ask|tanya/,['Open the chat','Write one line']],
-[/assignment|study|revise|read|report|write/,['Open your notes or file','Work on it for 2 minutes']]];
-const MED=/assignment|report|study|revise|clean|check|inspect|prepare|write|kemas|semak/i;
-const dayStr=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-const addDays=(b,n)=>{const d=new Date(b);d.setHours(0,0,0,0);d.setDate(d.getDate()+n);return d};
-const atTime=(ds,h,m)=>{const [y,mo,d]=ds.split('-').map(Number);return new Date(y,mo-1,d,h,m,0,0)};
-function parseWhen(s,base){
-  const r={day:null,h:null,mi:0,kind:null,fuzzy:null,ambig:false,rest:s};let m;
-  const cut=x=>{r.rest=r.rest.replace(x,' ')};
-  if(m=s.match(/\b(day after tomorrow|lusa)\b/i)){r.day=addDays(base,2);cut(m[0])}
-  else if(m=s.match(/\b(tomorrow|tmrw|tmr|esok)\b/i)){r.day=addDays(base,1);cut(m[0])}
-  else if(m=s.match(/\b(today|hari ini)\b/i)){r.day=addDays(base,0);cut(m[0])}
-  else if(m=s.match(/\b(tonight|malam ini)\b/i)){r.day=addDays(base,0);r.fuzzy='tonight';cut(m[0])}
-  else if(m=s.match(/\b(?:on\s+|this\s+|next\s+|hari\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|ahad|isnin|selasa|rabu|khamis|jumaat|sabtu)\b/i)){
-    const t=DAYS[m[1].toLowerCase()];let n=(t-base.getDay()+7)%7;if(n===0)n=7;r.day=addDays(base,n);cut(m[0])}
-  if(!r.fuzzy&&(m=s.match(/\b(morning|afternoon|evening|pagi|petang)\b/i))){r.fuzzy=m[1].toLowerCase();cut(m[0])}
-  const re=/\b(before|by|sebelum|at|pukul|pkl|@)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/ig;
-  while(m=re.exec(r.rest)){const pre=m[1],ap=m[4],col=m[3];if(!(pre||ap||col))continue;let h=+m[2];if(h>23)continue;
-    if(ap){const p=ap.toLowerCase()==='pm';if(p&&h<12)h+=12;if(!p&&h===12)h=0}else if(h>=1&&h<=6){r.ambig=true;h+=12}
-    r.h=h;r.mi=col?+col:0;r.kind=/^(before|by|sebelum)$/i.test(pre||'')?'before':'at';r.rest=r.rest.replace(m[0],' ');break}
-  return r}
-function extract(text,mode,now){
-  now=now||new Date();const out={tasks:[],info:[],uncertain:[],summary:''};
-  let parts=String(text).slice(0,8000).split(mode==='dump'?/[\n,;]+/:/\n+|(?<=[.!?])\s+|;\s*/).flatMap(p=>mode==='dump'?p.split(new RegExp('\\s+(?=(?:'+VERBS+'|need)\\b)','i')):p.split(SPLIT)).map(x=>x.trim()).filter(Boolean);
-  const days=new Set(),draft=[];
-  for(const raw of parts){
-    let s=raw.replace(/^(hi|hello|hey|salam|assalamualaikum)\b[^,]*,\s*/i,'').replace(/[.!?]+$/,'').trim();if(!s)continue;
-    let cond=null,after=false,note=null,m;
-    if(m=s.match(/^(?:if|kalau|jika)\s+(.+?),\s*(.+)$/i)){cond=m[1];s=m[2]}
-    else if(m=s.match(/^(.*?)[,\s]+(?:only\s+)?(?:if|kalau|jika)\s+(.+)$/i)){s=m[1];cond=m[2]}
-    if(/^(?:and\s+)?(?:once|then)\b/i.test(s)){after=true;s=s.replace(/^(?:and\s+)?(?:once|then)\b\s*(?:(?:that|it'?s|completed|done|finished)\b\s*)*,?\s*/i,'')}
-    if(m=s.match(/\bafter\s+(work|school|class|dinner|lunch|kerja|sekolah)\b/i)){note='After '+m[1];s=s.replace(m[0],' ')}
-    const w=parseWhen(s,now);s=w.rest;
-    const title=s.replace(FILL,' ').replace(/\b(before that|before|by|on|at)\s*$/i,'').replace(/\bbefore that\b/i,'').replace(/^[\s,.\-–:]+|[\s,.\-–:]+$/g,'').replace(/^to\s+/i,'').replace(/\s+/g,' ');
-    const isTask=mode==='dump'?!!title:(TRIG.test(raw)||VSTART.test(title)||!!cond);
-    if(!title||!isTask){if(title)out.info.push(raw);continue}
-    if(w.day)days.add(dayStr(w.day));
-    const T=title[0].toUpperCase()+title.slice(1);
-    const p=(T.match(/\b(?:[Uu]pdate|[Cc]all|[Mm]essage|[Tt]ell|[Aa]sk|[Ee]mail|[Ii]nform|[Hh]ubungi|[Tt]elefon)\s+([A-Z][a-zA-Z]+)/)||[])[1];
-    const lw=T.toLowerCase();const st=(STEPS.find(x=>x[0].test(lw))||[0,['Open what you need','Do the first 2 minutes']])[1];
-    const medium=MED.test(T);
-    const t={title:T.slice(0,120),steps:st,day:w.day?dayStr(w.day):null,daySource:w.day?'explicit':'none',deadline:null,deadlineSource:'none',dateOnly:false,
-      scheduledAt:null,fuzzy:w.fuzzy,effort:medium?'medium':'small',minutes:medium?20:5,people:p?[p]:[],condition:cond?{text:cond}:null,afterPrev:after,
-      remindAt:null,remindSource:'none',note,confidence:0.6,_h:w.h,_mi:w.mi,_kind:w.kind,_before:/\bbefore that\b/i.test(raw),_dueWord:/submit|due|deadline|hantar/i.test(raw)};
-    if(w.ambig)out.uncertain.push('"'+T+'": I assumed '+(w.h%12||12)+' PM. Change it if you meant AM.');
-    draft.push(t)}
-  const only=days.size===1?[...days][0]:null;
-  draft.forEach((t,i)=>{
-    if(!t.day&&only){t.day=only;t.daySource='suggested'}
-    if(t._h!=null){const ds=t.day||dayStr(now);if(!t.day){t.day=ds;t.daySource='suggested'}
-      const dt=atTime(ds,t._h,t._mi);
-      if(t._kind==='before'){t.deadline=dt.toISOString();t.deadlineSource=t.daySource==='explicit'||t._kind?'explicit':'suggested';t.confidence=0.95;
-        t.remindAt=new Date(dt.getTime()-45*60000).toISOString();t.remindSource='suggested'}
-      else{t.scheduledAt=dt.toISOString();t.remindAt=dt.toISOString();t.remindSource='suggested';t.confidence=0.9}}
-    else if(t.day&&t._dueWord&&t.daySource==='explicit'){t.deadline=atTime(t.day,23,59).toISOString();t.dateOnly=true;t.deadlineSource='explicit';t.confidence=0.85}
-    if(t.condition){const f=draft.findIndex(x=>!x.condition);t.condition.parentIdx=f>=0&&f!==i?f:null}
-    if(t.afterPrev&&i>0)t.afterIdx=i-1;
-    if(t._before&&i>0)draft[i-1].afterIdx=i;
-    delete t._h;delete t._mi;delete t._kind;delete t._dueWord;delete t._before;delete t.afterPrev});
-  out.tasks=draft;out.summary=draft.length+' thing'+(draft.length===1?'':'s')+' to do';
-  if(out.info.length)out.uncertain.push(out.info.length+' line(s) looked like information, not tasks.');
-  return out}
-function validate(o){ // schema check for ANY provider output (local or remote)
-  if(!o||!Array.isArray(o.tasks))throw new Error('bad shape');
-  const ok=d=>d==null||(typeof d==='string'&&!isNaN(Date.parse(d)));
-  const tasks=o.tasks.slice(0,30).map(t=>{
-    if(typeof t.title!=='string'||!t.title.trim())throw new Error('bad title');
-    if(!ok(t.deadline)||!ok(t.scheduledAt)||!ok(t.remindAt))throw new Error('bad date');
-    return{title:t.title.trim().slice(0,120),steps:Array.isArray(t.steps)?t.steps.slice(0,6).map(x=>String(x).slice(0,100)):['Do the first 2 minutes'],
-      day:/^\d{4}-\d\d-\d\d$/.test(t.day||'')?t.day:null,daySource:['explicit','suggested','none'].includes(t.daySource)?t.daySource:'none',
-      deadline:t.deadline||null,deadlineSource:['explicit','suggested','none'].includes(t.deadlineSource)?t.deadlineSource:'none',dateOnly:!!t.dateOnly,
-      scheduledAt:t.scheduledAt||null,fuzzy:t.fuzzy?String(t.fuzzy).slice(0,20):null,effort:t.effort==='medium'?'medium':'small',
-      minutes:Math.min(240,Math.max(1,+t.minutes||5)),people:Array.isArray(t.people)?t.people.slice(0,5).map(x=>String(x).slice(0,40)):[],
-      condition:t.condition&&t.condition.text?{text:String(t.condition.text).slice(0,120),parentIdx:Number.isInteger(t.condition.parentIdx)?t.condition.parentIdx:null}:null,
-      afterIdx:Number.isInteger(t.afterIdx)?t.afterIdx:null,remindAt:t.remindAt||null,remindSource:t.remindSource||'none',note:t.note?String(t.note).slice(0,60):null,
-      confidence:Math.min(1,Math.max(0,+t.confidence||0.5))}});
-  return{tasks,info:[],uncertain:Array.isArray(o.uncertainties||o.uncertain)?(o.uncertainties||o.uncertain).slice(0,10).map(String):[],summary:String(o.summary||'').slice(0,100)}}
+/* Nemu 4 - Tell it once. Start when it matters. Offline-first, no build step.
+   One engine (engine.js), one storage key (nemu-v4), legacy data migrated once.
+   AI proposes, Nemu validates, you confirm, Nemu stores. */
+const E = window.NemuEngine;
+const K = 'nemu-v4', VERSION = '4.0.0';
+const $ = s => document.querySelector(s);
+const pad = n => String(n).padStart(2, '0');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const dayStart = ms => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const addDays = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
+const dKey = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const tKey = ms => { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const fromKey = (d, t) => { if (!d) return null; const [y, m, dd] = d.split('-').map(Number); const [h, mi] = (t || '00:00').split(':').map(Number); const x = new Date(y, m - 1, dd, h || 0, mi || 0, 0, 0); return isNaN(x) ? null : x.getTime(); };
+const today = () => new Date().toLocaleDateString('en-CA');
+const clampStr = (v, n) => String(v == null ? '' : v).replace(/<[^>]*>/g, '').trim().slice(0, n);
 
-/* ================= Nemu interpreter: one message = one task ================= */
-const URL_RE=/https?:\/\/[^\s<>"']+/gi;
-const INDEP=new RegExp('^(?:buy|call|submit|send|pay|book|email|message|print|wash|clean|collect|pick|return|renew|cook|iron|bring|order|pack|beli|hantar|bayar|cuci|kemas|ambil|telefon|hubungi)\\b','i');
-const cap=x=>x?x[0].toUpperCase()+x.slice(1):x;
-const safeUrl=u=>{try{u=String(u).trim();if(u.length>2000)return null;const x=new URL(u);return(x.protocol==='https:'||x.protocol==='http:')?x.href:null}catch(e){return null}};
-const stepsFor=t=>{const l=String(t).toLowerCase();return(STEPS.find(x=>x[0].test(l))||[0,['Open what you need','Do the first 2 minutes']])[1]};
-const endDot=x=>x?x.replace(/[.!?]*$/,'.'):x;
-function localInterpret(text,now,opts){
-  now=now||new Date();opts=Object.assign({one:true,multi:true},opts);const links=[];
-  let body=String(text).slice(0,8000).replace(URL_RE,m=>{const u=safeUrl(m.replace(/[).,;!?]+$/,''));if(u)links.push(u);return' '}).replace(/\b(tomorrow|today|tonight)['’]s\b/gi,'$1');
-  let rec=null,m;
-  if(m=body.match(/\bevery\s+(day|daily|morning|night|evening|week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i)){const u=m[1].toLowerCase();
-    rec=/^(day|daily|morning|night|evening)$/.test(u)?'daily':'weekly';body=body.replace(m[0],/^(morning|night|evening)$/.test(u)?u:/^(day|daily|week)$/.test(u)?'':u)}
-  const full=extract(body,'paste',now);full.uncertain=full.uncertain.filter(u=>!/looked like information/.test(u));
-  const empty={tasks:[],uncertain:[],summary:''};
-  if(!full.tasks.length)return{pick:'single',single:empty,multi:null,prov:'Offline reader'};
-  const tasks=full.tasks.map(t=>Object.assign({brief:null,link:null,rec:null},t));
-  const lines=body.split(/\n+/).filter(x=>x.trim()).length,oneSentence=!/[.!?]\s+\S/.test(body.replace(/\n+/g,' ').trim());
-  const indep=tasks.length>=2&&tasks.every(t=>!t.condition&&t.afterIdx==null&&INDEP.test(t.title))&&(lines>=2||oneSentence);
-  const p=Object.assign({},tasks[0]);const rest=tasks.slice(1);
-  if(!(p.deadline||p.scheduledAt||p.day)){const d=rest.find(t=>t.deadline||t.scheduledAt||t.day);if(d)['day','daySource','deadline','deadlineSource','dateOnly','scheduledAt','fuzzy','remindAt','remindSource'].forEach(k=>p[k]=d[k])}
-  const parts=rest.map(t=>t.title).concat(full.info.map(x=>x.replace(/[.!?]+$/,'')));if(p.condition)parts.push('Only if '+p.condition.text);
-  p.brief=parts.length?endDot(cap(parts.join('. ')).slice(0,240)):null;p.link=links[0]||null;p.rec=rec;p.afterIdx=null;p.condition=null;
-  if(rec&&!p.day){p.day=dayStr(now);p.daySource='suggested'}
-  const single={tasks:[p],uncertain:full.uncertain,summary:''};
-  let multi=null;
-  if(tasks.length>=2&&opts.multi){multi={tasks:tasks.map(t=>Object.assign(t,{rec})),uncertain:full.uncertain.concat(links.length?['A link was in your message. Add it to the right task after creating.']:[]),summary:''}}
-  const pick=multi&&(opts.one===false||indep)?'multi':'single';
-  return{pick,single,multi,prov:'Offline reader'}}
-function mergeToOne(out){const t=out.tasks,p=Object.assign({},t[0]);const rest=t.slice(1).map(x=>x.title);
-  p.brief=endDot([p.brief,rest.length?cap(rest.join('. ')):null].filter(Boolean).join(' ').slice(0,240))||null;p.afterIdx=null;p.condition=null;p.link=p.link||(t.find(x=>x.link)||{}).link||null;
-  return{tasks:[p],uncertain:out.uncertain||[],summary:''}}
-function normalizeNemu(o){ // validates AI JSON in Nemu's schema. Throws on anything malformed.
-  if(!o||typeof o!=='object')throw new Error('bad output');
-  const list=o.interpretation==='multiple_tasks'?o.tasks:o.interpretation==='single_task'?[o.task]:null;
-  if(!Array.isArray(list)||!list.length||list.some(x=>!x||typeof x!=='object'))throw new Error('bad shape');
-  const tasks=list.slice(0,20).map(x=>{
-    const title=typeof x.task==='string'?x.task.trim():'';if(!title||title.length>120)throw new Error('bad task');
-    let brief=null;if(x.taskBrief!=null){if(typeof x.taskBrief!=='string')throw new Error('bad brief');brief=x.taskBrief.trim().slice(0,240)||null}
-    let link=null;if(x.taskLink!=null){link=safeUrl(x.taskLink);if(!link)throw new Error('bad link')}
-    let dl=null,day=null,dateOnly=false;
-    if(x.due!=null){if(typeof x.due!=='string'||isNaN(Date.parse(x.due)))throw new Error('bad due');dateOnly=/^\d{4}-\d\d-\d\d$/.test(x.due);const d=new Date(x.due);dl=dateOnly?atTime(x.due,23,59).toISOString():d.toISOString();day=dateOnly?x.due:dayStr(d)}
-    const c=(o.interpretation==='single_task'?o.confidence:x.confidence)||{};const sr=(c.due==null||c.due>=0.8)?'explicit':'suggested';
-    const rm=dl&&!dateOnly&&Date.parse(dl)-45*60000>Date.now()?new Date(Date.parse(dl)-45*60000).toISOString():null;
-    return{title,brief,link,day,daySource:dl?sr:'none',deadline:dl,deadlineSource:dl?sr:'none',dateOnly,scheduledAt:null,fuzzy:null,effort:'small',minutes:5,steps:stepsFor(title),people:[],
-      condition:null,afterIdx:null,remindAt:rm,remindSource:rm?'suggested':'none',note:null,rec:['daily','weekly'].includes(x.recurrence)?x.recurrence:null,confidence:+(c.task||0.7)||0.7}});
-  return{pick:o.interpretation==='multiple_tasks'&&tasks.length>1?'multi':'single',tasks}}
-function applyWhen(p,w){const ds=w.day?dayStr(w.day):(p.day||dayStr(new Date()));p.day=ds;p.daySource='explicit';if(w.fuzzy)p.fuzzy=w.fuzzy;
-  if(w.h!=null){const dt=atTime(ds,w.h,w.mi);p.fuzzy=null;
-    if(w.kind==='before'){p.deadline=dt.toISOString();p.deadlineSource='explicit';p.dateOnly=false;p.scheduledAt=null;p.remindAt=new Date(dt.getTime()-45*60000).toISOString()}
-    else{p.scheduledAt=dt.toISOString();p.deadline=null;p.dateOnly=false;p.remindAt=p.scheduledAt}p.remindSource='suggested'}
-  else{if(p.deadline){const o=new Date(p.deadline);p.deadline=atTime(ds,o.getHours(),o.getMinutes()).toISOString();if(p.remindAt&&!p.dateOnly)p.remindAt=new Date(Date.parse(p.deadline)-45*60000).toISOString()}
-    if(p.scheduledAt){const o=new Date(p.scheduledAt);p.scheduledAt=atTime(ds,o.getHours(),o.getMinutes()).toISOString();p.remindAt=p.scheduledAt}}}
-function refineDraft(p,text){let ch=false,m;text=String(text);
-  const lk=(text.match(URL_RE)||[]).map(x=>safeUrl(x.replace(/[).,;!?]+$/,''))).find(Boolean);
-  if(lk){p.link=lk;ch=true;text=text.replace(URL_RE,' ')}
-  if(m=text.match(/^\s*(?:rename(?: it)?(?: to)?|call it|title)[:\s]+(.+)$/i)){p.title=m[1].trim().slice(0,120);return true}
-  if(m=text.match(/^\s*(?:brief|note|details?)[:\s]+(.+)$/i)){p.brief=m[1].trim().slice(0,240);return true}
-  if(/\b(no|remove|clear)\s+(due|date|deadline)\b/i.test(text)){Object.assign(p,{day:null,deadline:null,scheduledAt:null,dateOnly:false,fuzzy:null,remindAt:null,daySource:'none',deadlineSource:'none'});return true}
-  const w=parseWhen(text,new Date());if(w.day||w.h!=null||w.fuzzy){applyWhen(p,w);ch=true}
-  return ch}
-if(typeof module!=='undefined')module.exports={extract,validate,localInterpret,normalizeNemu,mergeToOne,refineDraft};
-if(typeof document==='undefined')throw 0;
+/* ---------- state + storage ---------- */
+const DEFAULTS = () => ({ v: 4, tasks: [], events: [], counts: [], name: '', energy: 'Medium', theme: 'auto', remTime: '09:00', notif: false, push: false, voiceLang: 'en-MY', cfg: { ai: '', sbUrl: '', sbKey: '', vapid: '' }, day: today(), water: 0, meals: [], move: 0, migrated: [] });
+let S = DEFAULTS(), saveFailed = false;
 
-/* ================= State ================= */
-const $=q=>document.querySelector(q);
-const esc=x=>String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const uid=()=>crypto.randomUUID?crypto.randomUUID():'id'+Date.now()+Math.random().toString(16).slice(2);
-const DEF={tasks:[],routines:[],cal:[],ev:[],fm:0,skip:[],level:{starts:0,done:0},lastOpen:null,cfg:{lang:'en',theme:'system',large:false,mode:'balanced',qs:'22:00',qe:'07:00',maxRem:3,priv:false,persona:'gentle',energy:null,sbUrl:'',sbKey:'',vapid:'',autoSmall:false,name:'',aiOn:true,oneTask:true,multi:true,lastSync:null},session:null,onboarded:false};
-let S=JSON.parse(JSON.stringify(DEF));
-/* IndexedDB store (falls back to localStorage if IDB is unavailable) */
-const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('momentum',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
-async function idbGet(k){try{const d=await idb();return await new Promise(r=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}}
-let _st=0;const flush=async()=>{try{const d=await idb();d.transaction('kv','readwrite').objectStore('kv').put(JSON.parse(JSON.stringify(S)),'state')}catch(e){try{localStorage.setItem('mm',JSON.stringify(S))}catch(x){}}};
-const save=()=>{clearTimeout(_st);_st=setTimeout(flush,120)};
-addEventListener('pagehide',()=>flush());
-const L={en:{today:'Today',tasks:'Tasks',focus:'Focus',you:'You',now:'Now',next:'Next',later:'Later',start:'Start now',two:'Start for 2 minutes',smaller:'Make it smaller',notthis:'Not this',done:'Done',choose:'Help me choose',paste:'Paste something',pasteSub:'Message, email, instructions, notes… anything.',dump:'Brain dump',empty:'Nothing here yet. Paste something and I will find the tasks.'},
-ms:{today:'Hari ini',tasks:'Tugasan',focus:'Fokus',you:'Anda',now:'Sekarang',next:'Seterusnya',later:'Kemudian',start:'Mula sekarang',two:'Mula 2 minit',smaller:'Kecilkan',notthis:'Bukan ini',done:'Siap',choose:'Bantu saya pilih',paste:'Tampal sesuatu',pasteSub:'Mesej, e-mel, arahan, nota… apa-apa.',dump:'Curah fikiran',empty:'Belum ada apa-apa. Tampal sesuatu dan saya cari tugasannya.'}};
-const t_=k=>(L[S.cfg.lang]||L.en)[k]||L.en[k]||k;
-let tab='today',F=null,PV=null;
-const toast=m=>{const e=$('#toast');e.textContent=m;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2600)};
-const live=()=>S.tasks.filter(x=>!x.deleted);
-const byId=id=>S.tasks.find(x=>x.id===id);
-const touch=t=>{t.updatedAt=new Date().toISOString();t.dirty=true;save();sync()};
-const fmtT=d=>new Date(d).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
-const dayLbl=ds=>{if(!ds)return'';const t=dayStr(new Date());if(ds===t)return'Today';if(ds===dayStr(addDays(new Date(),1)))return'Tomorrow';return atTime(ds,0,0).toLocaleDateString([], {weekday:'long',day:'numeric',month:'short'})};
-const safeHref=safeUrl;
-function due(t){const dl=t.deadline?new Date(t.deadline):null;
-  if(dl){const d=dayLbl(dayStr(dl));if(t.dateOnly)return d;return d+' · '+(dl.getHours()*60+dl.getMinutes()===1439?'':'Before ')+fmtT(t.deadline)}
-  if(t.scheduledAt)return dayLbl(t.day)+' · '+fmtT(t.scheduledAt);
-  if(t.day)return dayLbl(t.day)+(t.fuzzy?' · '+t.fuzzy:'');return t.fuzzy?cap(t.fuzzy):''}
-const linkBtn=(t,c)=>{const u=safeUrl(t.link);return u?`<a class="lnk ${c||''}" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Open link ↗</a>`:''};
-const src=(s)=>s==='explicit'?'<span class="tag ex">From your text</span>':s==='suggested'?'<span class="tag ai">AI suggested</span>':'';
-const ready=t=>t.status==='open'&&!t.deleted&&(!t.afterId||(byId(t.afterId)||{}).status==='done'||!byId(t.afterId));
-function ranked(){let a=live().filter(ready);
-  const k=t=>t.deadline?Date.parse(t.deadline):t.scheduledAt?Date.parse(t.scheduledAt):t.day?atTime(t.day,12,0).getTime():9e15;
-  a.sort((x,y)=>k(x)-k(y)||(x.createdAt<y.createdAt?-1:1));
-  if(S.cfg.energy==='low'){const sm=a.filter(x=>x.effort==='small');if(sm.length)a=sm.concat(a.filter(x=>x.effort!=='small'))}
-  const ns=a.filter(x=>!S.skip.includes(x.id));return ns.length?ns:a}
-const quiet=()=>{const n=new Date(),m=n.getHours()*60+n.getMinutes(),f=s=>{const [h,i]=s.split(':').map(Number);return h*60+i},a=f(S.cfg.qs),b=f(S.cfg.qe);return a>b?(m>=a||m<b):(m>=a&&m<b)};
-const firstStep=t=>(t.steps&&t.steps[0])||'Do the first 2 minutes';
-const noteTxt=t=>t.blocker==='big'?"Don't finish it. Just do the first step: "+firstStep(t):'First step: '+firstStep(t);
-const persona=t=>({minimal:t.title+'. Start now.',gentle:'Ready? Let’s begin with one small step.',direct:'Time to start. '+firstStep(t),encouraging:'You don’t need to finish. Just start here.'}[S.cfg.persona]);
+function cleanTask(x) {
+  if (!x || typeof x !== 'object') return null;
+  const t = clampStr(x.t, 160); if (!t) return null;
+  const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
+  const pri = ['high', 'med', 'low'].includes(x.pri) ? x.pri : 'med';
+  const subs = Array.isArray(x.subs) ? x.subs.slice(0, 40).map(s => ({ id: String(s.id || uid()), t: clampStr(s.t, 160), done: !!s.done })).filter(s => s.t) : [];
+  return { id: String(x.id || uid()), t, b: clampStr(x.b, 400) || null, l: E.safeUrl(String(x.l || '')) || null, d: num(x.d), tm: !!x.tm && num(x.d) != null, rec: E.normaliseRec(x.rec && typeof x.rec === 'object' ? x.rec : x.rec || null), pri, subs, fb: Array.isArray(x.fb) ? x.fb.slice(0, 6).map(v => clampStr(v, 240)).filter(Boolean) : [], who: clampStr(x.who, 40) || null, done: !!x.done, doneAt: num(x.doneAt), deleted: !!x.deleted, small: !!x.small, created: num(x.created) || Date.now(), nk: num(x.nk), sn: num(x.sn) };
+}
+function cleanEvent(x) {
+  if (!x || typeof x !== 'object') return null; const t = clampStr(x.t, 160); const s = +x.s; if (!t || !isFinite(s)) return null;
+  const e = isFinite(+x.e) && +x.e > s ? +x.e : s + (x.tm ? 36e5 : 864e5);
+  return { id: String(x.id || uid()), t, s, e, tm: !!x.tm, loc: clampStr(x.loc, 120) || null, b: clampStr(x.b, 400) || null, rec: E.normaliseRec(x.rec && typeof x.rec === 'object' ? x.rec : null), until: isFinite(+x.until) ? +x.until : null, src: x.src === 'ics' ? 'ics' : 'user', nk: isFinite(+x.nk) ? +x.nk : null };
+}
+function cleanCount(x) { if (!x || typeof x !== 'object') return null; const t = clampStr(x.t, 80), at = +x.at; if (!t || !isFinite(at)) return null; return { id: String(x.id || uid()), t, at, pin: !!x.pin, b: clampStr(x.b, 200) || null }; }
+function sanitize(o) {
+  const out = DEFAULTS(); if (!o || typeof o !== 'object') return out;
+  out.tasks = (Array.isArray(o.tasks) ? o.tasks : []).map(cleanTask).filter(Boolean);
+  out.events = (Array.isArray(o.events) ? o.events : []).map(cleanEvent).filter(Boolean);
+  out.counts = (Array.isArray(o.counts) ? o.counts : []).map(cleanCount).filter(Boolean);
+  for (const k of ['name']) out[k] = clampStr(o[k], 40);
+  out.energy = ['Low', 'Medium', 'High'].includes(o.energy) ? o.energy : 'Medium';
+  out.theme = ['auto', 'light', 'dark'].includes(o.theme) ? o.theme : 'auto';
+  out.remTime = /^\d\d:\d\d$/.test(o.remTime) ? o.remTime : '09:00';
+  out.notif = !!o.notif; out.push = !!o.push; out.voiceLang = ['en-MY', 'ms-MY', 'en-US', 'en-GB'].includes(o.voiceLang) ? o.voiceLang : 'en-MY';
+  const c = o.cfg || {}; out.cfg = { ai: /^https:\/\//.test(c.ai || '') ? String(c.ai).slice(0, 300) : '', sbUrl: /^https:\/\//.test(c.sbUrl || '') ? String(c.sbUrl).slice(0, 200) : '', sbKey: clampStr(c.sbKey, 400), vapid: clampStr(c.vapid, 200) };
+  out.day = typeof o.day === 'string' ? o.day : today(); out.water = Math.max(0, Math.min(8, +o.water || 0)); out.meals = Array.isArray(o.meals) ? o.meals.filter(m => ['Breakfast', 'Lunch', 'Dinner', 'Snack'].includes(m)) : []; out.move = Math.max(0, +o.move || 0);
+  out.migrated = Array.isArray(o.migrated) ? o.migrated.slice(0, 10) : [];
+  return out;
+}
+function load() {
+  try { const raw = localStorage.getItem(K); if (raw) S = sanitize(JSON.parse(raw)); } catch (e) { S = DEFAULTS(); try { localStorage.setItem(K + '-corrupt-' + Date.now(), localStorage.getItem(K) || ''); } catch (x) {} }
+  migrate();
+  if (S.day !== today()) Object.assign(S, { day: today(), water: 0, meals: [], move: 0 });
+}
+function save() {
+  try { localStorage.setItem(K, JSON.stringify(S)); saveFailed = false; }
+  catch (e) { if (!saveFailed) toast('Could not save on this device. Download a copy from You > Your data.'); saveFailed = true; }
+  syncRem();
+}
+/* One-time import from the three older storage keys that earlier files used (nemu-v3, nemu_tasks_v2, nemu-v10-outcomes). Old keys are left untouched. */
+function migrate() {
+  let added = 0; const has = k => S.migrated.includes(k);
+  try {
+    if (!has('v3')) { const o = JSON.parse(localStorage.getItem('nemu-v3') || 'null'); S.migrated.push('v3'); if (o && Array.isArray(o.tasks)) {
+      o.tasks.forEach(t => { if (t.deleted) return; const c = cleanTask({ id: 'v3-' + t.id, t: t.t, b: t.b, l: t.l, d: t.d, tm: t.tm, rec: t.rec, done: t.done, small: t.small }); if (c) { S.tasks.push(c); added++; } });
+      (o.events || []).forEach(v => { const c = cleanEvent({ id: 'v3-' + v.id, t: v.t, s: v.s, e: v.e, tm: v.tm, src: 'ics' }); if (c) { S.events.push(c); added++; } });
+      if (o.name && !S.name) S.name = clampStr(o.name, 40); if (o.theme) S.theme = o.theme === 'dark' || o.theme === 'light' ? o.theme : S.theme; if (o.remTime) S.remTime = o.remTime; } }
+    if (!has('v2')) { const a = JSON.parse(localStorage.getItem('nemu_tasks_v2') || 'null'); S.migrated.push('v2'); if (Array.isArray(a)) a.forEach(x => { const p = Date.parse(x.dueAt || x.due || ''); const c = cleanTask({ id: 'v2-' + (x.id || uid()), t: x.task || x.title, b: x.taskBrief || x.description, l: x.taskLink, d: isNaN(p) ? null : p, tm: !isNaN(p) && /T\d\d:\d\d/.test(String(x.dueAt || x.due)), done: x.done || x.status === 'done' }); if (c) { S.tasks.push(c); added++; } }); }
+    if (!has('v10')) { const a = JSON.parse(localStorage.getItem('nemu-v10-outcomes') || 'null'); S.migrated.push('v10'); if (Array.isArray(a)) a.forEach(x => {
+      const p = Date.parse(x.dueAt || ''); const rep = { Daily: { u: 'day', n: 1 }, Weekdays: { u: 'week', n: 1, wd: [1, 2, 3, 4, 5] }, Weekly: { u: 'week', n: 1 }, Monthly: { u: 'month', n: 1 }, Yearly: { u: 'year', n: 1 } }[x.repeat] || null;
+      const c = cleanTask({ id: 'v10-' + (x.id || uid()), t: x.title, b: x.brief, d: isNaN(p) ? null : p, tm: !isNaN(p) && /T\d\d:\d\d/.test(String(x.dueAt)), rec: rep, pri: /high|critical/i.test(x.priority) ? 'high' : /low/i.test(x.priority) ? 'low' : 'med', done: x.status === 'done' || x.status === 'completed', subs: (x.subtasks || []).map(s => ({ t: s.title, done: s.status === 'done' || s.status === 'completed' })) });
+      if (c) { S.tasks.push(c); added++; } }); }
+  } catch (e) {}
+  if (added) { try { localStorage.setItem(K, JSON.stringify(S)); } catch (e) {} setTimeout(() => toast('Brought ' + added + ' items over from your older Nemu data'), 600); }
+  else try { localStorage.setItem(K, JSON.stringify(S)); } catch (e) {}
+}
 
-/* ================= Create / complete ================= */
-function createFromPreview(){
-  const ids=[];const keep=PV.keep;let n=0;
-  PV.out.tasks.forEach((p,i)=>{if(!PV.on[i])return;const id=uid();ids[i]=id;n++;
-    S.tasks.push({id,title:p.title,brief:p.brief||null,link:safeUrl(p.link),rec:p.rec||null,steps:p.steps,day:p.day,daySource:p.daySource,deadline:p.deadline,deadlineSource:p.deadlineSource,dateOnly:p.dateOnly,scheduledAt:p.scheduledAt,fuzzy:p.fuzzy,
-      effort:p.effort,minutes:p.minutes,people:p.people,note:p.note,status:'open',remindAt:PV.rem[i]===undefined?p.remindAt:PV.rem[i],remCount:0,snooze:0,
-      source:keep?PV.text:null,sourceType:'paste',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),dirty:true})});
-  PV.out.tasks.forEach((p,i)=>{const t=byId(ids[i]);if(!t)return;
-    if(p.afterIdx!=null&&ids[p.afterIdx])t.afterId=ids[p.afterIdx];
-    if(p.condition){t.status='waiting';t.cond={text:p.condition.text,parentId:ids[p.condition.parentIdx]||null};if(!t.cond.parentId)t.status='open'}});
-  save();sync();closeSheet();PV=null;toast(n===1?'Task created':n+' tasks created');go('today')}
-/* ---- AI provider interface: every provider returns {pick,single,multi} and is validated ---- */
-const aiResult=j=>{const r=normalizeNemu(j);const o={tasks:r.tasks,uncertain:[],summary:''};
-  if(r.pick==='multi'&&S.cfg.multi!==false)return{pick:S.cfg.oneTask===false?'multi':'multi',single:mergeToOne(o),multi:o};
-  return{pick:'single',single:r.tasks.length>1?mergeToOne(o):o,multi:null}};
-const PROVIDERS={
-  qwen:{label:'Qwen AI',ok:()=>!!(S.cfg.aiOn!==false&&aiReady()&&navigator.onLine&&AIS.status!=='not_configured'),run:async t=>aiResult(await aiFetch('/ai/extract',{text:t,now:new Date().toISOString(),tz:Intl.DateTimeFormat().resolvedOptions().timeZone}))},
-  offline:{label:'Offline reader',ok:()=>true,run:async t=>localInterpret(t,new Date(),{one:S.cfg.oneTask!==false,multi:S.cfg.multi!==false})}};
-async function interpretText(text){const order=S.cfg.aiOn===false?['offline']:['qwen','offline'];let fail=null;
-  for(const k of order){const P=PROVIDERS[k];if(!P.ok())continue;try{const r=await P.run(text);r.prov=P.label;r.fail=fail;return r}catch(e){fail=(e&&e.code==='not_configured')?fail:(fail||(P.label+' is temporarily unavailable'))}}}
-function newPV(text,r){const out=r[r.pick]||r.single;return{text,r,pick:r.pick,out,prov:r.prov,fail:r.fail,on:out.tasks.map(()=>true),rem:{},keep:true}}
-async function plan(text,mode){
-  if(mode==='dump'){const out=extract(text,'dump');PV=newPV(text,{pick:'single',single:out,multi:null,prov:'Offline reader'});sheetPreview();return}
-  sheet('<p class="mute">Reading your message…</p>');PV=newPV(text,await interpretText(text));sheetPreview()}
-function complete(id){const t=byId(id);if(!t)return;t.status='done';t.doneAt=new Date().toISOString();S.level.done++;ev('done');touch(t);nextRecurrence(t);
-  const kids=live().filter(x=>x.status==='waiting'&&x.cond&&x.cond.parentId===id);
-  if(kids.length){sheet(`<h1>One quick check</h1>`+kids.map(k=>`<div class="card"><p><b>${esc(k.title)}</b></p><p class="mute">Only if: ${esc(k.cond.text)}</p><div class="row"><button class="btn p" data-a="yes" data-id="${k.id}">Yes, it applies</button><button class="btn" data-a="no" data-id="${k.id}">No, skip it</button></div></div>`).join(''))}
-  else toast('Done. Nice start.');render()}
-function breakDown(id){const t=byId(id);if(!t)return;t.usedSmall=true;ev('small');touch(t);sheet(`<h1>${esc(t.title)}</h1><p class="mute">First step</p><div class="card now"><h1>${esc(firstStep(t))}</h1></div>
-  <div class="row"><button class="btn p" data-a="two" data-id="${id}">Start first step (2 min)</button><button class="btn" data-a="steps" data-id="${id}">Show all steps</button></div>`)}
+/* ---------- ui state ---------- */
+let tab = 'today', draft = '', P = null, R = null, ED = null, F = null, busy = false, UNDO = null, CAL = null, filt = 'open', pfilt = 'all', rec = null, bannerSeen = new Set();
+const loadedAt = Date.now();
+function toast(m, undo) {
+  const t = $('#toast'); t.innerHTML = esc(m) + (undo ? '<button data-a="undo">Undo</button>' : ''); t.style.display = 'flex'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', undo ? 6000 : 2800);
+}
+const snap = () => { UNDO = JSON.stringify({ tasks: S.tasks, events: S.events, counts: S.counts }); };
 
-/* ================= Focus ================= */
-function startFocus(id,secs,mode){const t=byId(id);if(!t)return;S.level.starts++;ev('start');t.startedAt=t.startedAt||new Date().toISOString();touch(t);
-  F={id,total:secs,end:Date.now()+secs*1000,mode,paused:null};closeSheet();tab='focus';render();clearInterval(startFocus.i);startFocus.i=setInterval(tick,500)}
-function tick(){if(!F||F.paused)return;const left=Math.max(0,Math.round((F.end-Date.now())/1000));
-  if(left<=0){clearInterval(startFocus.i);F.over=true;S.fm+=F.total;save();if(F.mode==='two')sheetTwoDone();else toast('Time is up');if(tab==='focus')render();return}
-  const b=$('#fb');if(b){b.textContent=mm(left);const c=$('#fc');c.style.strokeDashoffset=String(754*(1-left/F.total))}}
-const mm=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
-function sheetTwoDone(){const t=byId(F.id);sheet(`<h1>You’re already moving.</h1><p class="mute">Starting counts.</p><div class="row"><button class="btn p" data-a="keep" data-id="${t.id}">Keep going</button><button class="btn ok" data-a="finish" data-id="${t.id}">Done</button><button class="btn" data-a="brk">Take a break</button></div>`)}
+/* ---------- time + labels ---------- */
+function fmtWhen(ms, tm) {
+  if (ms == null) return '';
+  const diff = Math.round((dayStart(ms) - dayStart(Date.now())) / 864e5), d = new Date(ms);
+  const time = tm ? ', ' + d.toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' }) : '';
+  const lbl = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : diff > 1 && diff < 7 ? d.toLocaleDateString('en-MY', { weekday: 'long' }) : d.toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+  return lbl + time;
+}
+const isOver = t => t.d != null && !t.done && (t.tm ? t.d < Date.now() : dayStart(t.d) < dayStart(Date.now()));
+const remAt = t => { if (t.d == null) return null; if (t.tm) return t.d; const [h, m] = S.remTime.split(':').map(Number); return dayStart(t.d) + (h * 60 + m) * 6e4; };
+const PR = { high: 0, med: 1, low: 2 };
+const rank = (a, b) => (isOver(b) - isOver(a)) || (PR[a.pri] - PR[b.pri]) || ((a.d == null ? 1e15 : a.d) - (b.d == null ? 1e15 : b.d)) || (a.created - b.created);
+const openTasks = () => S.tasks.filter(t => !t.done && !t.deleted).sort(rank);
+const doneTasks = () => S.tasks.filter(t => t.done && !t.deleted).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+const subPct = t => t.subs.length ? Math.round(100 * t.subs.filter(s => s.done).length / t.subs.length) : null;
+const daysTo = ms => Math.round((dayStart(ms) - dayStart(Date.now())) / 864e5);
+const hello = () => { const h = new Date().getHours(); return (h < 12 ? 'Selamat pagi' : h < 15 ? 'Selamat tengah hari' : h < 19 ? 'Selamat petang' : 'Selamat malam') + (S.name ? ', ' + esc(S.name) : ''); };
+const priLabel = { high: 'High', med: 'Medium', low: 'Low' };
 
-/* ================= Reminders ================= */
-async function notify(t){const link=safeUrl(t.link);const body=S.cfg.priv?'You have a scheduled reminder.':(due(t)?'Due '+due(t).toLowerCase()+'. ':'')+noteTxt(t);
-  const o={body,tag:t.id,data:{id:t.id,link},actions:[{action:'start',title:link?'Open & start':'Start'},{action:'snooze',title:'Later'}]};
-  try{const r=await navigator.serviceWorker.ready;if(Notification.permission==='granted'){await r.showNotification(S.cfg.priv?'Nemu':t.title,o);return}}catch(e){}
-  toast(t.title+' — '+noteTxt(t))}
-function checkReminders(){const now=Date.now(),max=S.cfg.mode==='gentle'?1:S.cfg.mode==='balanced'?Math.min(2,S.cfg.maxRem):S.cfg.maxRem,gap=15*60000;
-  if(quiet())return;routineDue();live().forEach(t=>{if(t.status!=='open'||!t.remindAt||F&&F.id===t.id)return;
-    const at=Date.parse(t.remindAt);if(now<at)return;if(t.remCount>=max)return;if(t.lastRem&&now-t.lastRem<gap)return;
-    t.remCount++;t.lastRem=now;notify(t);save()})}
-function snoozeSheet(id){sheet(`<h1>Snooze</h1><div class="chips">${[5,15,30].map(m=>`<button class="btn" data-a="sn" data-m="${m}" data-id="${id}">${m} min</button>`).join('')}</div>
-  <h2>What’s in the way? (optional)</h2><div class="chips">${['Busy','Too tired','Too difficult','Too big','Wrong place','Need help'].map(b=>`<button class="btn" data-a="blk" data-b="${b}" data-id="${id}">${b}</button>`).join('')}</div>`)}
+/* ---------- events (with repeats) ---------- */
+function occurrences(ev, from, to) {
+  const out = []; if (!ev.rec) { if (ev.e > from && ev.s < to) out.push({ ev, s: ev.s, e: ev.e }); return out; }
+  let cur = ev.s, guard = 0; const len = ev.e - ev.s;
+  while (cur < to && guard++ < 1200) { if (cur + len > from) out.push({ ev, s: cur, e: cur + len }); if (ev.until && cur > ev.until) break; const nx = E.nextDue({ d: cur, tm: ev.tm, rec: ev.rec }, new Date(cur)); if (!nx || nx <= cur) break; cur = nx; }
+  return out.filter(o => !ev.until || o.s <= ev.until + 864e5);
+}
+function eventsOn(day0) { const a = day0, b = addDays(day0, 1); return S.events.flatMap(ev => occurrences(ev, a, b)).sort((x, y) => x.s - y.s); }
+const clash = t => t.tm && t.d != null ? S.events.flatMap(ev => occurrences(ev, t.d - 864e5, t.d + 864e5)).find(o => o.ev.tm && t.d >= o.s && t.d < o.e) : null;
 
-/* ================= Sync (Supabase REST, offline-first) ================= */
-let syncing=false;
-const H=()=>({apikey:S.cfg.sbKey,Authorization:'Bearer '+S.session.access_token,'Content-Type':'application/json'});
-async function sync(){if(syncing||!S.cfg.sbUrl||!S.session||!navigator.onLine)return;syncing=true;
-  try{const u=S.cfg.sbUrl.replace(/\/$/,'')+'/rest/v1/tasks';const dirty=S.tasks.filter(t=>t.dirty);
-    if(dirty.length){const r=await fetch(u+'?select=id,updated_at&id=in.('+dirty.map(t=>t.id).join(',')+')',{headers:H()});const srv=await r.json();
-      const conf=dirty.filter(t=>{const s=srv.find(x=>x.id===t.id);return s&&t.baseV&&s.updated_at!==t.baseV});
-      conf.forEach(t=>{t.conflict=true});const okT=dirty.filter(t=>!t.conflict);
-      if(okT.length){const rows=okT.map(t=>({id:t.id,title:t.title,status:t.status,deadline:t.deadline,scheduled_at:t.scheduledAt,deleted:!!t.deleted,reminder_at:t.status==='open'?t.remindAt:null,updated_at:t.updatedAt,data:strip(t)}));
-        const w=await fetch(u+'?on_conflict=id',{method:'POST',headers:Object.assign(H(),{Prefer:'resolution=merge-duplicates,return=representation'}),body:JSON.stringify(rows)});
-        if(w.ok){(await w.json()).forEach(x=>{const t=byId(x.id);if(t){t.baseV=x.updated_at;t.dirty=false}})}}
-      if(conf.length)conflictSheet()}
-    const since=S.cfg.lastSync?'&updated_at=gt.'+encodeURIComponent(S.cfg.lastSync):'';
-    const g=await fetch(u+'?select=*'+since,{headers:H()});const rows=await g.json();
-    if(Array.isArray(rows))rows.forEach(x=>{const l=byId(x.id);const rem=Object.assign({},x.data,{id:x.id,deleted:x.deleted,baseV:x.updated_at,updatedAt:x.updated_at,dirty:false});
-      if(!l)S.tasks.push(rem);else if(!l.dirty)Object.assign(l,rem);else if(l.updatedAt!==x.updated_at){l.conflict=true;l.remote=rem}
-      S.cfg.lastSync=x.updated_at>(S.cfg.lastSync||'')?x.updated_at:S.cfg.lastSync});
-    save();render()}catch(e){}finally{syncing=false}}
-const strip=t=>{const c=Object.assign({},t);['dirty','conflict','remote','baseV','source'].forEach(k=>delete c[k]);return c};
-function conflictSheet(){const c=S.tasks.filter(t=>t.conflict);if(!c.length)return;
-  sheet('<h1>Changed on two devices</h1><p class="mute">Nothing was overwritten. Pick the version to keep.</p>'+c.map(t=>`<div class="card"><p><b>${esc(t.title)}</b></p><div class="row"><button class="btn p" data-a="mine" data-id="${t.id}">Keep this device</button><button class="btn" data-a="theirs" data-id="${t.id}">Keep other device</button></div></div>`).join(''))}
-async function auth(kind,email,pw){const b=S.cfg.sbUrl.replace(/\/$/,'')+'/auth/v1/'+(kind==='up'?'signup':'token?grant_type=password');
-  const r=await fetch(b,{method:'POST',headers:{apikey:S.cfg.sbKey,'Content-Type':'application/json'},body:JSON.stringify({email,password:pw})});const j=await r.json();
-  if(j.access_token){S.session={access_token:j.access_token,refresh_token:j.refresh_token,email};save();toast('Signed in');sync();aiStatus().then(()=>render());render();return}
-  toast(j.msg||j.error_description||'Check your email to confirm, then sign in')}
+/* ---------- ICS ---------- */
+function parseIcs(txt) {
+  const out = []; txt.replace(/\r?\n[ \t]/g, '').split(/BEGIN:VEVENT/).slice(1).forEach(b => {
+    b = b.split('END:VEVENT')[0];
+    const g = k => { const m = b.match(new RegExp('^' + k + '[^:\\n]*:(.*)$', 'mi')); return m ? m[1].trim().replace(/\\,/g, ',').replace(/\\n/gi, ' ').replace(/\\;/g, ';') : ''; };
+    const pt = k => { const m = b.match(new RegExp('^' + k + '[^:\\n]*:(\\d{4})(\\d\\d)(\\d\\d)(?:T(\\d\\d)(\\d\\d)(\\d\\d)?(Z)?)?', 'mi')); if (!m) return null; const [, y, mo, d, h, mi, , z] = m; if (h === undefined) return { ts: new Date(+y, mo - 1, +d).getTime(), tm: false }; return { ts: z ? Date.UTC(+y, mo - 1, +d, +h, +mi) : new Date(+y, mo - 1, +d, +h, +mi).getTime(), tm: true }; };
+    const s = pt('DTSTART'), e = pt('DTEND'); if (!s) return;
+    let rec = null, until = null; const rr = g('RRULE');
+    if (rr) { const p = Object.fromEntries(rr.split(';').map(x => x.split('='))); const n = Math.max(1, +p.INTERVAL || 1); const DN = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+      if (p.FREQ === 'DAILY') rec = { u: 'day', n }; else if (p.FREQ === 'WEEKLY') rec = { u: 'week', n, wd: p.BYDAY ? p.BYDAY.split(',').map(x => DN[x.slice(-2)]).filter(x => x != null).sort() : [new Date(s.ts).getDay()] }; else if (p.FREQ === 'MONTHLY') rec = { u: 'month', n, dom: new Date(s.ts).getDate() }; else if (p.FREQ === 'YEARLY') rec = { u: 'year', n };
+      if (p.UNTIL) { const m = p.UNTIL.match(/^(\d{4})(\d\d)(\d\d)/); if (m) until = new Date(+m[1], m[2] - 1, +m[3]).getTime(); } }
+    const c = cleanEvent({ id: g('UID') || uid(), t: g('SUMMARY') || 'Event', s: s.ts, e: e ? e.ts : s.ts + (s.tm ? 36e5 : 864e5), tm: s.tm, loc: g('LOCATION'), b: g('DESCRIPTION'), rec, until, src: 'ics' }); if (c) out.push(c);
+  });
+  return out;
+}
+async function importIcs(f) {
+  const L = parseIcs(await f.text()); const keep = L.filter(v => v.rec || v.e > Date.now() - 864e5).slice(0, 800), ids = new Set(keep.map(v => v.id));
+  S.events = [...S.events.filter(v => !ids.has(v.id)), ...keep]; save(); render(); toast(keep.length ? keep.length + ' events imported' : 'No events found in that file');
+}
+function exportIcs() {
+  const z = ms => { const d = new Date(ms); return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + 'T' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '00Z'; };
+  const dd = ms => dKey(ms).replace(/-/g, ''); const x = s => String(s || '').replace(/[\\;,]/g, m => '\\' + m).replace(/\n/g, '\\n');
+  const rr = r => !r ? '' : 'RRULE:FREQ=' + { day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY', year: 'YEARLY' }[r.u] + (r.n > 1 ? ';INTERVAL=' + r.n : '') + (r.u === 'week' && r.wd ? ';BYDAY=' + r.wd.map(i => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][i]).join(',') : '') + '\r\n';
+  const alarm = '\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Nemu\r\nTRIGGER:PT0M\r\nEND:VALARM';
+  let o = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Nemu//4//EN\r\nCALSCALE:GREGORIAN\r\n';
+  S.events.forEach(v => { o += 'BEGIN:VEVENT\r\nUID:' + v.id + '@nemu\r\nDTSTAMP:' + z(Date.now()) + '\r\nSUMMARY:' + x(v.t) + '\r\n' + (v.tm ? 'DTSTART:' + z(v.s) + '\r\nDTEND:' + z(v.e) : 'DTSTART;VALUE=DATE:' + dd(v.s) + '\r\nDTEND;VALUE=DATE:' + dd(v.e)) + '\r\n' + (v.loc ? 'LOCATION:' + x(v.loc) + '\r\n' : '') + rr(v.rec) + 'END:VEVENT\r\n'; });
+  S.tasks.filter(t => !t.done && !t.deleted && t.d != null).forEach(t => { o += 'BEGIN:VEVENT\r\nUID:' + t.id + '@nemu\r\nDTSTAMP:' + z(Date.now()) + '\r\nSUMMARY:' + x('Task: ' + t.t) + '\r\n' + (t.tm ? 'DTSTART:' + z(t.d) + '\r\nDTEND:' + z(t.d + 18e5) : 'DTSTART;VALUE=DATE:' + dd(t.d) + '\r\nDTEND;VALUE=DATE:' + dd(addDays(t.d, 1))) + '\r\n' + (t.b ? 'DESCRIPTION:' + x(t.b) + '\r\n' : '') + rr(t.rec) + 'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Nemu\r\nTRIGGER:PT0M\r\nEND:VALARM\r\nEND:VEVENT\r\n'; });
+  S.counts.forEach(c => { o += 'BEGIN:VEVENT\r\nUID:' + c.id + '@nemu\r\nDTSTAMP:' + z(Date.now()) + '\r\nSUMMARY:' + x(c.t) + '\r\nDTSTART;VALUE=DATE:' + dd(c.at) + '\r\nDTEND;VALUE=DATE:' + dd(addDays(c.at, 1)) + '\r\nEND:VEVENT\r\n'; });
+  download('nemu-calendar.ics', o + 'END:VCALENDAR\r\n', 'text/calendar');
+}
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: type || 'application/json' })); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
 
-/* ================= UI ================= */
-const sheetEl=()=>$('#sheet');
-function sheet(h){const e=sheetEl();e.innerHTML='<div>'+h+'<div class="row"><button class="btn g" data-a="close">Close</button></div></div>';e.classList.add('on')}
-function closeSheet(){sheetEl().classList.remove('on');sheetEl().innerHTML=''}
-function go(t){tab=t;render();scrollTo(0,0)}
-function sheetAdd(mode){sheet(`<h1>${mode==='dump'?t_('dump'):'Paste a message'}</h1><p class="mute">${mode==='dump'?'Write everything in your head. Separate with commas or new lines.':'Paste a message or type it. One task or many.'}</p>
-  <textarea id="qa" placeholder="${mode==='dump'?'wash shoes, call mum, buy shampoo…':'Tomorrow please check stock before 10 AM, then update Nurdin…'}" aria-label="Text"></textarea>
-  <p class="small mute">${S.cfg.aiOn!==false&&aiReady()&&AIS.status!=='not_configured'?'This text will be sent to your server, which asks Qwen to understand it.':'Read on this device. Nothing is sent anywhere.'}</p>
-  <div class="row"><button class="btn p" data-a="plan" data-m="${mode||'paste'}">Send</button><button class="btn" data-a="mic">🎙 Voice</button><button class="btn" data-a="clip">📋 Paste</button></div>`);setTimeout(()=>{const q=$('#qa');q&&q.focus()},50)}
-const mins=d=>{const m=Math.round((Date.parse(d)-Date.now())/60000);return m<0?'time has passed':m<60?m+' minutes away':Math.round(m/60)+' hours away'};
-const pct=t=>{const a=Date.parse(t.createdAt),b=Date.parse(t.deadline);return Math.max(2,Math.min(100,Math.round((Date.now()-a)/(b-a)*100)))};
-function nextRecurrence(t){if(!t.rec)return;const step=t.rec==='daily'?1:7,base=Date.parse(t.deadline||t.scheduledAt||(t.day?atTime(t.day,23,59).toISOString():new Date().toISOString()));
-  const k=Math.max(1,Math.ceil((Date.now()-base)/(step*864e5))),sh=ms=>ms?new Date(Date.parse(ms)+k*step*864e5).toISOString():null,now=new Date().toISOString();
-  const n=Object.assign({},strip(t),{id:uid(),status:'open',doneAt:null,startedAt:null,snooze:0,remCount:0,lastRem:null,afterId:null,cond:null,baseV:null,origRemind:null,adaptDismissed:false,createdAt:now,updatedAt:now,dirty:true,
-    deadline:sh(t.deadline),scheduledAt:sh(t.scheduledAt),remindAt:sh(t.remindAt),day:t.day?dayStr(new Date(atTime(t.day,12,0).getTime()+k*step*864e5)):null});S.tasks.push(n);save()}
-function taskPrev(p,i,multi){const ds=p.deadline?p.deadlineSource:p.day?p.daySource:'none';
-  return`<div class="card pv">${multi?`<input type="checkbox" data-a="tog" data-i="${i}" ${PV.on[i]?'checked':''} aria-label="Include this task">`:''}<div class="t">
-  <p class="lbl">Task</p><input type="text" data-a="ttl" data-i="${i}" value="${esc(p.title)}" aria-label="Task">
-  ${p.brief?`<p class="lbl">Task Brief</p><p>${esc(p.brief)}</p>`:''}
-  ${due(p)?`<p class="lbl">Due</p><p>${src(ds)}${esc(due(p))}</p>`:`<p class="small mute" style="margin-top:8px">No due date. <select data-a="sug" data-i="${i}" aria-label="Add a reminder"><option value="">Want a reminder?</option><option value="tonight">Tonight, 8 PM</option><option value="tomorrow">Tomorrow, 9 AM</option></select></p>`}
-  ${safeUrl(p.link)?`<p class="lbl">Task Link</p><p>${linkBtn(p)}</p>`:''}
-  ${p.rec?`<p class="small mute">Repeats ${p.rec==='daily'?'every day':'every week'}</p>`:''}
-  ${p.afterIdx!=null&&PV.out.tasks[p.afterIdx]?`<p class="small mute">After: ${esc(PV.out.tasks[p.afterIdx].title)}</p>`:''}${p.condition?`<p class="small"><span class="tag u">Only if</span>${esc(p.condition.text)}</p>`:''}${p.note?`<p class="small mute">${esc(p.note)}</p>`:''}
-  ${p.scheduledAt&&clash(p.scheduledAt)?`<p class="small"><span class="tag u">Busy</span>${esc(clash(p.scheduledAt).t)} until ${fmtT(clash(p.scheduledAt).e)} <button class="btn" data-a="aft" data-i="${i}">Schedule after it</button></p>`:''}
-  ${p.remindAt?`<p class="small">${src(p.remindSource)}Reminder ${fmtT(p.remindAt)}</p>`:p.day?`<p class="small">Reminder: <select data-a="rem" data-i="${i}" aria-label="Reminder time"><option value="">None</option><option value="08:00">8:00 AM</option><option value="09:00">9:00 AM</option><option value="19:00">7:00 PM</option></select></p>`:''}
-  <button class="btn g" data-a="editpv" data-i="${i}">Edit</button></div></div>`}
-function sheetPreview(){const o=PV.out,n=o.tasks.length;
-  let x=n>1?`<h1>I found ${n} separate things to do</h1>`:`<h1>${n?'Got it.':'Nothing found'}</h1>`;
-  x+=`<p class="small mute">Read by: ${esc(PV.prov)}.${PV.fail?' '+esc(PV.fail)+', so the offline reader was used.':''} Nothing is saved until you press Create.</p>`;
-  x+=n?o.tasks.map((p,i)=>taskPrev(p,i,n>1)).join(''):`<div class="card"><p>I couldn’t find a task in that. Try rewording, or create it yourself.</p><button class="btn p w" data-a="manual">Create task manually</button></div>`;
-  if(o.uncertain&&o.uncertain.length)x+=`<div class="card"><p class="small"><b>Not sure about</b></p>${o.uncertain.map(u=>`<p class="small mute">${esc(u)}</p>`).join('')}</div>`;
-  if(n===1)x+=`<div class="card"><input type="text" id="fu" placeholder="Change something… e.g. Make that Saturday" aria-label="Change something"><div class="row"><button class="btn" data-a="refine">Update</button></div></div>`;
-  if(n){x+=`<label class="small"><input type="checkbox" data-a="keep" ${PV.keep?'checked':''}> Keep the original text for reference</label>
-  <div class="row"><button class="btn p" data-a="create">${n>1?'Create '+PV.on.filter(Boolean).length+' tasks':'Create task'}</button></div>`;
-    const alt=PV.pick==='single'&&PV.r.multi&&PV.r.multi.tasks.length>1?`<button class="btn" data-a="split">Split into ${PV.r.multi.tasks.length} tasks</button>`:PV.pick==='multi'?`<button class="btn" data-a="merge">Keep as one</button>`:'';
-    x+=`<div class="row">${alt}<button class="btn g" data-a="cancelpv">Cancel</button></div>`}
-  else x+=`<div class="row"><button class="btn g" data-a="cancelpv">Cancel</button></div>`;
-  sheet(x)}
-function manualSheet(ctx){const q=ctx.kind==='pv'?PV.out.tasks[ctx.i]:ctx.kind==='task'?byId(ctx.id):{};MC=ctx;
-  const dl=q.deadline?new Date(q.deadline):q.scheduledAt?new Date(q.scheduledAt):null,d=q.day||(dl?dayStr(dl):''),tm=dl&&!q.dateOnly?String(dl.getHours()).padStart(2,'0')+':'+String(dl.getMinutes()).padStart(2,'0'):'';
-  sheet(`<h1>${ctx.kind==='new'?'Create task':'Edit task'}</h1>
-  <p class="lbl">Task</p><input type="text" id="m_t" maxlength="120" value="${esc(q.title||'')}" aria-label="Task">
-  <p class="lbl">Task Brief (optional)</p><textarea id="m_b" style="min-height:90px" maxlength="240" aria-label="Task Brief">${esc(q.brief||'')}</textarea>
-  <p class="lbl">Due (optional)</p><div class="row" style="margin-top:0"><input type="date" id="m_d" value="${d}" aria-label="Due date"><input type="time" id="m_h" value="${tm}" aria-label="Due time"></div>
-  <p class="lbl">Task Link (optional)</p><input type="text" id="m_l" inputmode="url" value="${esc(q.link||'')}" placeholder="https://…" aria-label="Task Link">
-  <div class="row"><button class="btn p" data-a="msave">Save</button></div>`);setTimeout(()=>{const e=$('#m_t');e&&e.focus()},50)}
-function manualSave(){const title=$('#m_t').value.trim();if(!title)return toast('Add a task name');
-  const lk=$('#m_l').value.trim();let link=null;if(lk){link=safeUrl(/^https?:\/\//i.test(lk)?lk:'https://'+lk);if(!link)return toast('That link does not look valid')}
-  const d=$('#m_d').value,h=$('#m_h').value,f={title:title.slice(0,120),brief:$('#m_b').value.trim().slice(0,240)||null,link};
-  if(d){f.day=d;f.daySource='explicit';f.fuzzy=null;f.scheduledAt=null;f.deadlineSource='explicit';
-    if(h){const [a,b]=h.split(':').map(Number);f.deadline=atTime(d,a,b).toISOString();f.dateOnly=false;const r=Date.parse(f.deadline)-45*60000;f.remindAt=r>Date.now()?new Date(r).toISOString():null;f.remindSource=f.remindAt?'suggested':'none'}
-    else{f.deadline=atTime(d,23,59).toISOString();f.dateOnly=true;f.remindAt=null}}
-  else Object.assign(f,{day:null,daySource:'none',deadline:null,deadlineSource:'none',dateOnly:false,scheduledAt:null,fuzzy:null,remindAt:null});
-  if(MC.kind==='pv'){Object.assign(PV.out.tasks[MC.i],f);sheetPreview()}
-  else if(MC.kind==='task'){const t=byId(MC.id);Object.assign(t,f);t.remCount=0;touch(t);detailSheet(t.id);render()}
-  else{const now=new Date().toISOString();S.tasks.push(Object.assign({id:uid(),steps:stepsFor(f.title),effort:'small',minutes:5,people:[],status:'open',remCount:0,snooze:0,source:null,sourceType:'manual',createdAt:now,updatedAt:now,dirty:true},f));save();sync();closeSheet();toast('Task created');go('today')}}
-function detailSheet(id){const t=byId(id);if(!t)return;const dd=due(t);
-  sheet(`<p class="mute">${t.status==='done'?'Done':t.status==='waiting'?'Waiting':'Upcoming'}</p><h1>${esc(t.title)}</h1>
-  ${t.brief?`<p class="lbl">Task Brief</p><p>${esc(t.brief)}</p>`:''}${dd?`<p class="lbl">Due</p><p>${esc(dd)}</p>`:''}${safeUrl(t.link)?`<p class="lbl">Task Link</p><p>${linkBtn(t)}</p>`:''}
-  ${t.status==='open'?`<div class="row"><button class="btn p" data-a="go25" data-id="${id}">Start</button><button class="btn ok" data-a="fin" data-id="${id}">Done</button></div>`:''}
-  <details class="menu"><summary>More</summary><div class="row"><button class="btn" data-a="edit" data-id="${id}">Edit</button><button class="btn" data-a="edit" data-id="${id}">Reschedule</button><button class="btn" data-a="dup" data-id="${id}">Duplicate</button><button class="btn" data-a="del" data-id="${id}">Delete</button></div></details>`)}
-function addMenu(){sheet(`<h1>Add something</h1><div class="col"><button class="btn p w" data-a="tell">Tell Nemu</button><button class="btn w" data-a="paste">Paste a longer message</button><button class="btn w" data-a="manual">Create manually</button><button class="btn w" data-a="dumpq">Brain dump</button></div>`)}
-function sendComposer(){const el=$('#cmp'),v=el&&el.value.trim();if(!v)return toast('Type something first');el.value='';el.style.height='auto';plan(v,'paste')}
-function refineNow(){const el=$('#fu'),v=el&&el.value.trim();if(!v||!PV)return;if(refineDraft(PV.out.tasks[0],v))sheetPreview();else toast('I’m not sure what to change. Use Edit.')}
-const composer=()=>`<div class="card comp"><label for="cmp" class="small mute">What do you need to do?</label><div class="cwrap"><textarea id="cmp" rows="1" placeholder="Tell Nemu…" aria-label="Tell Nemu what you need to do"></textarea><button class="send" data-a="send" aria-label="Send">↑</button></div>
-  <p class="small mute" style="margin:8px 0 0">Try: “Friday remind me to submit Geography.”</p><div class="row" style="margin-top:4px"><button class="btn g" data-a="add">More ways to add</button><button class="btn g" data-a="chat">AI Assistant</button></div></div>`;
-const nextRow=t=>`<button class="card trow" data-a="det" data-id="${t.id}"><span class="small mute">${esc(due(t))||'No due date'}</span><br><b>${esc(t.title)}</b></button>`;
-function renderToday(){const r=ranked(),n=r[0],h=new Date().getHours(),nm=S.cfg.name?', '+esc(S.cfg.name):'';
-  let x=`<h1>${h<12?'Good morning':h<18?'Good afternoon':'Good evening'}${nm}.</h1><p class="mute">Let’s make today manageable.</p>`+composer();
-  x+=`<div class="seg" role="group" aria-label="Energy"><span class="small mute">Energy</span>${['low','medium','high'].map(e=>`<button data-a="en" data-v="${e}" aria-pressed="${S.cfg.energy===e}">${cap(e)}</button>`).join('')}</div>`;
-  const ad=live().find(t=>t.status==='open'&&t.snooze>=3&&!t.adaptDismissed&&t.origRemind);
-  if(ad)x+=`<div class="card"><p><b>${fmtT(ad.origRemind)} doesn’t seem to be working for “${esc(ad.title)}”.</b></p><p class="mute">Want to try 8 PM?</p><div class="row"><button class="btn p" data-a="try" data-id="${ad.id}">Try it</button><button class="btn" data-a="keept" data-id="${ad.id}">Keep ${fmtT(ad.origRemind)}</button></div></div>`;
-  if(n){const dd=due(n);x+=`<h2>Now</h2><div class="card now"><h1>${esc(n.title)}</h1>${n.brief?`<p class="mute">${esc(n.brief)}</p>`:''}<p class="small mute">${[dd,n.deadline&&!n.dateOnly?mins(n.deadline):'',n.minutes?'About '+n.minutes+' min':''].filter(Boolean).map(esc).join(' · ')}</p>
-    ${n.deadline&&!n.dateOnly?`<div class="bar" aria-hidden="true"><i style="width:${pct(n)}%"></i></div>`:''}<p style="margin-top:12px"><b>First step:</b> ${esc(firstStep(n))}</p>
-    <div class="row"><button class="btn p" data-a="${S.cfg.autoSmall?'two':'go25'}" data-id="${n.id}">${t_('start')}</button>${linkBtn(n,'btn')}</div>
-    <details class="menu"><summary>More</summary><div class="row"><button class="btn ok" data-a="fin" data-id="${n.id}">${t_('done')}</button><button class="btn" data-a="two" data-id="${n.id}">${t_('two')}</button><button class="btn" data-a="sm" data-id="${n.id}">${t_('smaller')}</button><button class="btn" data-a="skip" data-id="${n.id}">${t_('notthis')}</button><button class="btn" data-a="snz" data-id="${n.id}">Later</button></div></details></div>`;
-    const nx=r.slice(1,4);if(nx.length)x+=`<h2>Next</h2>`+nx.map(nextRow).join('')+(r.length>4?`<div class="row"><button class="btn g" data-a="go" data-t="tasks">View all (${r.length})</button></div>`:'')}
-  else x+=`<div class="card"><p>${t_('empty')}</p></div>`;
-  const lv=S.level.starts+S.level.done*2;return x+`<p class="small mute" style="margin-top:22px">${lv<5?'🌱 Starting':lv<25?'🌿 Growing':'🌳 Strong'} · ${S.level.starts} starts, ${S.level.done} done</p>`}
-function renderTasks(){const a=live().filter(t=>t.status!=='done'&&t.status!=='cancelled');let x='<h1>Tasks</h1>';
-  x+=a.length?a.map(t=>`<div class="card trow2"><button class="tl" data-a="det" data-id="${t.id}">${esc(t.title)}</button><p class="small mute" style="margin:2px 0 0">${esc(due(t))||'No due date'}${t.status==='waiting'?' · waiting: '+esc(t.cond.text):''}${t.afterId&&byId(t.afterId)&&byId(t.afterId).status!=='done'?' · after: '+esc(byId(t.afterId).title):''}</p>
-   <div class="row" style="align-items:center"><button class="btn ok" data-a="fin" data-id="${t.id}">Done</button>${linkBtn(t,'btn')}</div></div>`).join(''):`<div class="card"><p>${t_('empty')}</p></div>`;
-  const d=live().filter(t=>t.status==='done').length;return x+`<p class="small mute">${d} finished</p>`+routinesHtml()}
-function renderFocus(){if(!F)return`<h1>Focus</h1><div class="card"><p>Pick a task on Today, then press Start. Or try 2 minutes: you don’t need to finish, just begin.</p></div><div class="row"><button class="btn p w" data-a="go" data-t="today">Go to Today</button></div>`;
-  const t=byId(F.id),left=F.paused!=null?Math.round(F.paused/1000):Math.max(0,Math.round((F.end-Date.now())/1000));
-  return`<p class="mute" style="text-align:center">${F.mode==='two'?'You don’t need to finish. Just begin.':'Focus'}</p><h1 style="text-align:center">${esc(t.title)}</h1>${t.brief?`<p class="mute" style="text-align:center">${esc(t.brief)}</p>`:''}
-  <div class="ring"><svg width="240" height="240" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="120" fill="none" stroke="var(--line)" stroke-width="14" transform="scale(.97) translate(4 4)"/><circle id="fc" cx="120" cy="120" r="120" fill="none" stroke="var(--pri)" stroke-width="14" stroke-linecap="round" stroke-dasharray="754" stroke-dashoffset="${754*(1-left/F.total)}" transform="scale(.97) translate(4 4)"/></svg><b id="fb">${mm(left)}</b></div>
-  <div class="row"><button class="btn ok" data-a="fin" data-id="${t.id}">Done</button><button class="btn" data-a="pause">${F.paused!=null?'Resume':'Pause'}</button></div>
-  <div class="row">${linkBtn(t,'btn')}<button class="btn g" data-a="stuck" data-id="${t.id}">I’m stuck</button></div>`}
-function renderYou(){const c=S.cfg;const sel=(k,v,o)=>`<select data-a="cfg" data-k="${k}" aria-label="${k}">${o.map(x=>`<option value="${x[0]}" ${String(v)===x[0]?'selected':''}>${x[1]}</option>`).join('')}</select>`;
-  const chk=(k,l)=>`<label class="small" style="display:block;margin:8px 0"><input type="checkbox" data-a="cfg" data-k="${k}" ${c[k]!==false&&c[k]?'checked':''}> ${l}</label>`;
-  return`<h1>You</h1><h2>Preferences</h2><div class="card"><p class="small mute">Your name (for the greeting)</p><input type="text" data-a="cfg" data-k="name" value="${esc(c.name)}" maxlength="30" aria-label="Your name">
-  <p class="small mute" style="margin-top:10px">Theme</p>${sel('theme',c.theme,[['system','System'],['light','Light'],['dark','Dark']])}<p class="small mute" style="margin-top:10px">Language</p>${sel('lang',c.lang,[['en','English'],['ms','Bahasa Melayu']])}
-  ${chk('large','Large text')}<p class="small mute">Reminder style</p>${sel('mode',c.mode,[['gentle','Gentle: one reminder'],['balanced','Balanced: a little follow-up'],['persistent','Persistent: up to your limit']])}
-  <p class="small mute" style="margin-top:10px">Wording</p>${sel('persona',c.persona,[['minimal','Minimal'],['gentle','Gentle'],['direct','Direct'],['encouraging','Encouraging']])}
-  <p class="small mute" style="margin-top:10px">Quiet hours</p><div class="row" style="margin-top:0"><input type="time" data-a="cfg" data-k="qs" value="${c.qs}" aria-label="Quiet from"><input type="time" data-a="cfg" data-k="qe" value="${c.qe}" aria-label="Quiet until"></div>
-  <p class="small mute" style="margin-top:10px">Most reminders per task</p>${sel('maxRem',c.maxRem,[['1','1'],['2','2'],['3','3'],['5','5']])}${chk('priv','Hide details on the lock screen')}<div class="row"><button class="btn" data-a="perm">Allow notifications</button></div></div>
-  <h2>AI</h2><div class="card">${chk('aiOn','AI task interpretation')}${chk('oneTask','One message = one task')}${chk('multi','Detect several separate tasks')}
-  <p class="small mute">${c.aiOn===false?'AI is off. Your text is read on this device only.':aiReady()&&AIS.status!=='not_configured'?'Your text is sent to your own server, which asks Qwen to understand it.':'No AI service is available. Your text is read on this device only.'} Nothing is saved without your approval.</p></div>
-  <h2>Integrations</h2>${aiCard()}${calCard()}${pushCard()}
-  ${statsCard()}<h2>Data</h2><div class="card"><div class="row" style="margin-top:0"><button class="btn" data-a="exp">Export</button><button class="btn" data-a="clearDone">Clear completed</button><button class="btn" data-a="wipe">Delete originals</button></div></div>${syncCard()}`}
-function syncCard(){const c=S.cfg;return`<details class="menu card"><summary>Sync and storage (advanced)</summary><p class="small mute">${S.session?'Signed in as '+esc(S.session.email)+'. Last sync '+(c.lastSync?new Date(c.lastSync).toLocaleString():'never'):'Works fully offline. Sign in to sync across devices.'}</p>
-  <input type="text" data-a="cfg" data-k="sbUrl" value="${esc(c.sbUrl)}" placeholder="Supabase project URL" aria-label="Supabase URL"><p></p><input type="text" data-a="cfg" data-k="sbKey" value="${esc(c.sbKey)}" placeholder="Supabase anon key" aria-label="Supabase key"><p></p>
-  ${S.session?`<div class="row"><button class="btn p" data-a="syncnow">Sync now</button><button class="btn" data-a="out">Sign out</button></div>`:`<input type="email" id="em" placeholder="Email" aria-label="Email"><p></p><input type="password" id="pw" placeholder="Password" aria-label="Password"><div class="row"><button class="btn p" data-a="in">Sign in</button><button class="btn" data-a="up">Create account</button></div>`}</details>`}
-const ICO={'today': '<path d="M4 11.5 12 4l8 7.5V20H4z"/>', 'tasks': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>', 'focus': '<circle cx="12" cy="13" r="7"/><path d="M12 9v4l2.5 2M9.5 3h5"/>', 'you': '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>'};
-const NAV=[['today',t_('today')],['tasks',t_('tasks')],['add'],['focus',t_('focus')],['you',t_('you')]];
-function render(){const v=$('#view');NAV[0][1]=t_('today');NAV[1][1]=t_('tasks');NAV[3][1]=t_('focus');NAV[4][1]=t_('you');
-  if(!S.onboarded){v.innerHTML=`<h1>Nemu</h1><p class="mute">Tell it once. Start when it matters.</p><div class="card"><p>What usually gets in your way?</p><div class="chips">${['I forget','I procrastinate','I lose track of time','Tasks feel too big','I ignore notifications','I struggle to start','I get overwhelmed'].map(x=>`<label class="btn" style="display:flex;align-items:center;gap:8px"><input type="checkbox"> ${x}</label>`).join('')}</div></div>
-  <div class="card"><p>How should I remind you?</p>${['gentle','balanced','persistent'].map(m=>`<button class="btn w" style="margin:4px 0" data-a="ob" data-m="${m}">${m[0].toUpperCase()+m.slice(1)}</button>`).join('')}</div>`;$('#nav').style.display='none';return}
-  $('#nav').style.display='flex';
-  v.innerHTML={today:renderToday,tasks:renderTasks,focus:renderFocus,you:renderYou}[tab]();
-  $('#nav').innerHTML=[['today','◉',t_('today')],['tasks','☰',t_('tasks')],['add','+',''],['focus','◔',t_('focus')],['you','☺',t_('you')]].map(x=>x[0]==='add'?`<button class="plus" data-a="add" aria-label="Quick add">+</button>`:`<button data-a="go" data-t="${x[0]}" ${tab===x[0]?'aria-current="page"':''}><span aria-hidden="true">${x[1]}</span>${x[2]}</button>`).join('');
-  document.documentElement.dataset.theme=S.cfg.theme==='system'?'':S.cfg.theme;document.documentElement.dataset.large=S.cfg.large?'on':'off';document.documentElement.lang=S.cfg.lang==='ms'?'ms':'en'}
+/* ---------- AI helper (optional, bounded) ---------- */
+async function aiRefine(text, item) {
+  if (!S.cfg.ai || item.kind !== 'task') return item;
+  try {
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(S.cfg.ai, { method: 'POST', signal: ctl.signal, headers: Object.assign({ 'Content-Type': 'application/json' }, S.cfg.sbKey && /supabase\.co/.test(S.cfg.ai) ? { apikey: S.cfg.sbKey, Authorization: 'Bearer ' + S.cfg.sbKey } : {}), body: JSON.stringify({ text, now: new Date().toISOString(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+    clearTimeout(to); if (!r.ok) throw 0; const j = await r.json();
+    const v = E.validateAI(j, item); if (v) return v;
+  } catch (e) { toast('AI is unavailable. Used the offline reader.'); }
+  return item;
+}
 
-/* ================= V2 helpers ================= */
-let RT=null,MC=null;
-const ev=y=>{S.ev.push({y,t:Date.now(),h:new Date().getHours()});if(S.ev.length>500)S.ev.shift()};
-const clash=iso=>iso&&S.cal.find(c=>Date.parse(c.s)<=Date.parse(iso)&&Date.parse(iso)<Date.parse(c.e));
-function parseICS(txt){const out=[];txt=txt.replace(/\r?\n[ \t]/g,'');txt.split('BEGIN:VEVENT').slice(1).forEach(b=>{
-  const g=k=>{const m=b.match(new RegExp('^'+k+'[^:\\n]*:(.*)$','m'));return m?m[1].trim():null};
-  const d=v=>{const m=(v||'').match(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?$/);if(!m)return null;return m[7]?new Date(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5])):new Date(+m[1],m[2]-1,+m[3],+(m[4]||0),+(m[5]||0))};
-  const s=d(g('DTSTART'));if(!s)return;const e=d(g('DTEND'))||new Date(s.getTime()+3600000);out.push({s:s.toISOString(),e:e.toISOString(),t:(g('SUMMARY')||'Busy').slice(0,60)})});return out.slice(0,2000)}
-const routinesHtml=()=>`<h2>Routines</h2>`+(S.routines.length?S.routines.map(r=>`<div class="card"><p style="margin:0;font-weight:700">${esc(r.title)}</p><p class="small mute">${r.steps.length} steps${r.time?' · daily '+r.time:''}</p><div class="row"><button class="btn p" data-a="rgo" data-id="${r.id}">Start</button><button class="btn" data-a="rdel" data-id="${r.id}">Remove</button></div></div>`).join(''):'<p class="small mute">A routine shows one step at a time. Example: Morning.</p>')+`<div class="row"><button class="btn w" data-a="rnew">New routine</button></div>`;
-function routineSheet(){const r=S.routines.find(x=>x.id===RT.id);if(!r)return;
-  if(RT.i>=r.steps.length){S.level.done++;save();RT=null;sheet(`<h1>${esc(r.title)} complete 🌿</h1><p class="mute">Nice work.</p>`);return}
-  sheet(`<p class="mute">${esc(r.title)} · ${RT.i+1} of ${r.steps.length}</p><div class="card now"><h1>${esc(r.steps[RT.i])}</h1></div><div class="row"><button class="btn ok" data-a="rdone">Done</button><button class="btn" data-a="rskip">Skip</button></div>`)}
-function routineDue(){const n=new Date(),hm=String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0'),dk=dayStr(n);
-  S.routines.forEach(r=>{if(r.time&&r.last!==dk&&hm>=r.time){r.last=dk;save();notify({id:'r:'+r.id,title:r.title,steps:[r.steps[0]]})}})}
-function statsCard(){const L=live(),st=S.ev.filter(x=>x.y==='start'),sn=S.ev.filter(x=>x.y==='snooze').length,h={};st.forEach(x=>h[x.h]=(h[x.h]||0)+1);
-  const b=Object.entries(h).sort((x,y)=>y[1]-x[1])[0],r=a=>a.length?Math.round(a.filter(t=>t.startedAt).length/a.length*100):null;
-  const sm=L.filter(t=>t.usedSmall),ns=L.filter(t=>!t.usedSmall&&t.status!=='waiting'),rs=r(sm),rn=r(ns);
-  const ins=rs!=null&&rn!=null&&sm.length>=3&&rs>rn?`<p>Tasks you made smaller get started more often (${rs}% vs ${rn}%).</p><label class="small"><input type="checkbox" data-a="cfg" data-k="autoSmall" ${S.cfg.autoSmall?'checked':''}> Start with the 2-minute step by default</label>`:'<p class="small mute">Insights appear after a few days of use.</p>';
-  return`<div class="card"><p><b>What helps me start?</b></p><p>${st.length} starts · ${Math.round(S.fm/60)} focus minutes · ${L.length?(sn/L.length).toFixed(1):0} snoozes per task</p>${b?`<p class="small mute">You start most often around ${b[0]}:00.</p>`:''}${ins}</div>`}
-function pushCard(){return`<div class="card"><p><b>Reminders when the app is closed</b></p><p class="small mute">Needs sign-in and your VAPID public key (see README).</p><input type="text" data-a="cfg" data-k="vapid" value="${esc(S.cfg.vapid)}" placeholder="VAPID public key" aria-label="VAPID public key"><div class="row"><button class="btn p" data-a="push">Turn on background reminders</button></div></div>
-`}
-function calCard(){return`<div class="card"><p><b>Calendar</b></p><p class="small mute">${S.cal.length?S.cal.length+' events loaded. ':''}Import an .ics file. Nemu only warns about clashes and never changes your calendar. Repeating events are not expanded.</p><input type="file" accept=".ics,text/calendar" data-a="ics" aria-label="Import calendar file"></div>`}
-const b64u=s=>{const r=atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))};
-async function pushSync(sub){if(!S.session||!S.cfg.sbUrl)return;sub=sub||await (await navigator.serviceWorker.ready).pushManager.getSubscription();if(!sub)return;const j=sub.toJSON(),c=S.cfg;
-  await fetch(c.sbUrl.replace(/\/$/,'')+'/rest/v1/push_subscriptions?on_conflict=endpoint',{method:'POST',headers:Object.assign(H(),{Prefer:'resolution=merge-duplicates'}),
-   body:JSON.stringify({endpoint:j.endpoint,sub:j,qs:c.qs,qe:c.qe,tz_offset:new Date().getTimezoneOffset(),max_rem:c.mode==='gentle'?1:c.mode==='balanced'?Math.min(2,c.maxRem):c.maxRem,priv:!!c.priv})})}
-async function enablePush(){try{if(!S.session||!S.cfg.vapid)return toast('Sign in and add the VAPID key first');if(!('PushManager'in window))return toast('Push not supported here. On iPhone, add to Home Screen first.');
-  if(await Notification.requestPermission()!=='granted')return toast('Notifications blocked');const reg=await navigator.serviceWorker.ready;
-  const sub=(await reg.pushManager.getSubscription())||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(S.cfg.vapid)});await pushSync(sub);toast('Background reminders on')}catch(e){toast('Could not turn on push: '+(e.message||e))}}
+/* ---------- forms (used by the preview and by the edit sheet) ---------- */
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const repKeyOf = r => !r ? '' : r.times || (r.n || 1) !== 1 && r.u !== 'week' ? 'custom' : r.u === 'day' ? 'day' : r.u === 'week' ? (r.wd && r.wd.join() === '1,2,3,4,5' ? 'weekday' : r.wd && r.wd.length > 1 || (r.n || 1) > 1 ? 'custom' : 'week') : r.u === 'month' ? 'month' : r.u === 'year' ? 'year' : 'custom';
+function recFromKey(key, f) {
+  const dt = f.date ? fromKey(f.date) : null;
+  if (key === 'day') return { u: 'day', n: 1 }; if (key === 'weekday') return { u: 'week', n: 1, wd: [1, 2, 3, 4, 5] };
+  if (key === 'week') return dt != null ? { u: 'week', n: 1, wd: [new Date(dt).getDay()] } : { u: 'week', n: 1 };
+  if (key === 'month') return dt != null ? { u: 'month', n: 1, dom: new Date(dt).getDate() } : { u: 'month', n: 1 };
+  if (key === 'year') return { u: 'year', n: 1 }; if (key === 'custom') return f.rec || null; return null;
+}
+function toForm(it) {
+  const f = { kind: it.kind || 'task', t: it.t || '', b: it.b || '', pri: it.pri || 'med', subs: (it.subs || []).map(s => typeof s === 'string' ? { id: uid(), t: s, done: false } : { id: s.id || uid(), t: s.t, done: !!s.done }), fb: (it.fb || []).slice(), l: it.l || '', loc: it.loc || '', who: it.who || '', notes: (it.notes || []).slice(), rec: it.rec || null, date: '', time: '', end: '' };
+  if (f.kind === 'task' && it.d != null) { f.date = dKey(it.d); if (it.tm) f.time = tKey(it.d); }
+  else if (f.kind === 'event' && it.s != null) { f.date = dKey(it.s); if (it.tm) { f.time = tKey(it.s); f.end = tKey(it.e); } }
+  else if (f.kind === 'countdown' && it.at != null) f.date = dKey(it.at);
+  f.repKey = repKeyOf(f.rec); return f;
+}
+function fromForm(f) {
+  const t = clampStr(f.t, 160); if (!t) return { error: 'Add a title first' };
+  const rec = f.kind === 'countdown' ? null : recFromKey(f.repKey, f);
+  if (f.kind === 'countdown') { const at = fromKey(f.date); if (at == null) return { error: 'Pick the date to count down to' }; return { kind: 'countdown', v: { t: t.slice(0, 80), at, b: clampStr(f.b, 200) || null } }; }
+  if (f.kind === 'event') {
+    const s = fromKey(f.date, f.time || '00:00'); if (s == null) return { error: 'Pick a date for the event' }; let e;
+    if (f.time) { e = f.end ? fromKey(f.date, f.end) : s + 36e5; if (e <= s) e = s + 36e5; } else e = addDays(s, 1);
+    return { kind: 'event', v: { t, s, e, tm: !!f.time, loc: clampStr(f.loc, 120) || null, b: clampStr(f.b, 400) || null, rec } };
+  }
+  let d = null, tm = false;
+  if (f.date) { d = fromKey(f.date, f.time || '00:00'); tm = !!f.time; }
+  else if (f.time) { d = fromKey(today(), f.time); if (d <= Date.now()) d = addDays(d, 1); tm = true; }
+  if (rec && d == null) d = dayStart(Date.now());
+  return { kind: 'task', v: { t, b: clampStr(f.b, 400) || null, l: E.safeUrl(f.l || '') || null, d, tm, rec, pri: f.pri, subs: f.subs.filter(s => clampStr(s.t, 160)).map(s => ({ id: s.id, t: clampStr(s.t, 160), done: !!s.done })), fb: f.fb, who: f.who || null } };
+}
+const norm = s => String(s).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const jacc = (a, b) => { const x = new Set(a.split(' ')), y = new Set(b.split(' ')); let i = 0; x.forEach(w => y.has(w) && i++); return i / (x.size + y.size - i || 1); };
+function dupOf(f) {
+  if (f.kind !== 'task') return null; const n = norm(f.t); if (!n) return null;
+  return openTasks().find(t => { const m = norm(t.t); if (m !== n && jacc(m, n) < .85) return false; const td = t.d != null ? dKey(t.d) : ''; return !f.date || !td || f.date === td; }) || null;
+}
+function resolve(path) { const [root, ...rest] = path.split('.'); let o = root === 'e' ? ED && ED.f : P && P.forms[+root.slice(1)]; return { o, rest }; }
 
-/* ================= AI Assistant, powered by Qwen =================
-   The browser never sees a Qwen credential. It calls YOUR Supabase function (/functions/v1/api/ai/*) using the public Supabase anon credential;
-   the function keeps the Qwen credential as a server secret and talks to the model. Deploy the function with --no-verify-jwt. */
-let AIS={status:'unknown',model:'',host:'',msg:''};   // non-sensitive runtime status only: unknown | not_configured | configured | connected | failed
-const aiBase=()=>S.cfg.sbUrl?S.cfg.sbUrl.replace(/\/$/,'')+'/functions/v1/api':null;
-const aiReady=()=>!!(aiBase()&&S.cfg.sbKey);
-const aiLabel=()=>({connected:'Connected ✓',configured:'Configured. Press Test connection to verify.',not_configured:'Not configured',failed:'Connection failed',unknown:'Not checked yet'}[AIS.status]);
-async function aiFetch(path,body){
-  if(!aiReady()){const e=new Error('Add your Supabase Project URL and anon key under Sync and storage (advanced), then try again.');e.code='not_configured';throw e}
-  let r;try{r=await fetch(aiBase()+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',apikey:S.cfg.sbKey,Authorization:'Bearer '+(S.session?.access_token||S.cfg.sbKey)},body:body?JSON.stringify(body):undefined})}
-  catch(e){const x=new Error(navigator.onLine===false?'You appear to be offline.':'Could not reach the server. Check your connection.');x.code='network';throw x}
-  let j=null;try{j=await r.json()}catch(e){}
-  if(!r.ok){const er=j&&j.error&&typeof j.error==='object'?j.error:{};const x=new Error(typeof er.message==='string'?er.message:r.status===401?'The Supabase connection was rejected. Check the Project URL and anon key.':'The AI Assistant is unavailable. Try again.');
-    x.code=er.code||(r.status===401?'unauthorized':'unavailable');
-    if(x.code==='not_configured')AIS.status='not_configured';else if(['auth_failed','model_unavailable','unavailable','timeout','bad_response'].includes(x.code))AIS.status='failed';
-    AIS.msg=x.message;throw x}
-  return j}
-async function aiStatus(){if(!aiReady())return;try{const j=await aiFetch('/ai/status');AIS.model=String(j.model||'').slice(0,64);AIS.host=String(j.host||'').slice(0,80);AIS.msg='';if(AIS.status!=='connected')AIS.status=j.configured?'configured':'not_configured'}catch(e){}}
-async function aiTest(){try{const j=await aiFetch('/ai/test',{});AIS.status='connected';AIS.msg='';AIS.model=String(j.model||AIS.model).slice(0,64)}catch(e){}}
-function aiSheet(){sheet(`<h1>Connect Qwen AI</h1><p class="mute">Connect this application to a Qwen model. The administrator must configure the Qwen API key and endpoint securely on the server.</p>
-  <div class="card"><p><b>Status:</b> ${esc(aiLabel())}</p>${AIS.model?`<p class="small mute">Model: ${esc(AIS.model)}${AIS.host?' · '+esc(AIS.host):''}</p>`:''}${AIS.msg&&AIS.status!=='connected'?`<p class="small">${esc(AIS.msg)}</p>`:''}
-  ${!aiReady()?'<p class="small">Add the Supabase Project URL and anon key under Sync and storage (advanced). A personal sign-in is not required for Qwen.</p>':''}</div>
-  <div class="row"><button class="btn p" data-a="aitest" ${aiReady()?'':'disabled'}>Test connection</button>${AIS.status==='connected'||AIS.status==='configured'?'<button class="btn" data-a="chat">Open AI Assistant</button>':''}</div>`)}
-const aiCard=()=>`<div class="card"><p><b>AI Assistant</b> <span class="small mute">Powered by Qwen</span></p><p class="small mute">Status: ${esc(aiLabel())}</p>
-  <p class="small mute">Your messages go to your Supabase Edge Function, which forwards them to Qwen. The Qwen API key stays on the server. No Microsoft or Nemu sign-in is required.</p><div class="row"><button class="btn p" data-a="aiset">Connect Qwen AI</button><button class="btn" data-a="chat">Open chat</button></div></div>`;
-/* ---- chat box ---- */
-let CH={msgs:[],busy:false,err:null,last:null};
-async function chatOpen(){if(!aiReady())return aiSheet();if(AIS.status==='unknown'||AIS.status==='failed')await aiStatus();if(AIS.status==='not_configured')return aiSheet();chatSheet()}
-function chatSheet(){const b=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
-  sheet(`<h1>AI Assistant</h1><p class="small mute">Powered by Qwen · ${esc(aiLabel())}</p><div id="cm" style="max-height:44vh;overflow:auto" aria-live="polite">${CH.msgs.length?CH.msgs.map(m=>`<div class="bub ${m.r}">${b(m.text)}</div>`).join(''):'<p class="mute">Ask anything, or paste a message and press Make tasks.</p>'}${CH.busy?'<div class="bub c mute">Thinking…</div>':''}</div>
-  ${CH.err?`<div class="card"><p class="small">${esc(CH.err)}</p><div class="row"><button class="btn" data-a="cretry">Retry</button></div></div>`:''}
-  <textarea id="cin" style="min-height:76px;margin-top:10px" placeholder="Message the AI Assistant" aria-label="Message the AI Assistant"></textarea>
-  <div class="row"><button class="btn p" data-a="csend" ${CH.busy?'disabled':''}>Send</button><button class="btn" data-a="ctask" ${CH.msgs.length?'':'disabled'}>Make tasks from last message</button></div>
-  <div class="row"><button class="btn g" data-a="cnew">New chat</button><button class="btn g" data-a="aiset">Connection</button></div>`);
-  const m=$('#cm');if(m)m.scrollTop=m.scrollHeight}
-async function chatSend(retry){const i=$('#cin'),t=retry?CH.last:(i&&i.value.trim());if(!t){toast('Type a message first');return}if(CH.busy)return;
-  if(!retry){CH.msgs.push({r:'u',text:t});CH.last=t}CH.busy=true;CH.err=null;chatSheet();
-  try{let h=CH.msgs.slice(-20).map(m=>({role:m.r==='u'?'user':'assistant',content:m.text})),n=0;while(h.length>1&&(n=h.reduce((a,m)=>a+m.content.length,0))>14000)h.shift();
-    while(h.length&&h[0].role!=='user')h.shift();
-    const j=await aiFetch('/ai/chat',{messages:h});if(typeof j.reply!=='string'||!j.reply.trim())throw Object.assign(new Error('The AI service sent an unexpected reply. Try again.'),{code:'bad_response'});
-    CH.msgs.push({r:'c',text:j.reply});AIS.status='connected'}
-  catch(e){CH.err=e.message||'Something went wrong. Try again.'}
-  CH.busy=false;chatSheet()}
+function formHTML(path, f, o) {
+  o = o || {}; const id = x => path + '_' + x, fp = x => path + '.' + x, k = f.kind;
+  let h = '';
+  if (o.kindPick) h += `<label class="f">Type</label><div class="chips sm">${['task', 'event', 'countdown'].map(x => `<button data-a="kind" data-p="${path}" data-i="${x}" aria-pressed="${k === x}">${cap(x)}</button>`).join('')}</div>`;
+  h += `<label class="f" for="${id('t')}">${k === 'countdown' ? 'Counting down to' : 'Title'}</label><input type="text" id="${id('t')}" data-f="${fp('t')}" value="${esc(f.t)}" maxlength="160" autocomplete="off">`;
+  if (k === 'countdown') h += `<label class="f" for="${id('date')}">Date</label><input type="date" id="${id('date')}" data-f="${fp('date')}" value="${esc(f.date)}">`;
+  else {
+    h += `<div class="two"><div><label class="f" for="${id('date')}">${k === 'event' ? 'Date' : 'Due date'}</label><input type="date" id="${id('date')}" data-f="${fp('date')}" value="${esc(f.date)}"></div><div><label class="f" for="${id('time')}">${k === 'event' ? 'Starts' : 'Time'}</label><input type="time" id="${id('time')}" data-f="${fp('time')}" value="${esc(f.time)}"></div></div>`;
+    if (k === 'event') h += `<div class="two"><div><label class="f" for="${id('end')}">Ends</label><input type="time" id="${id('end')}" data-f="${fp('end')}" value="${esc(f.end)}"></div><div><label class="f" for="${id('loc')}">Where</label><input type="text" id="${id('loc')}" data-f="${fp('loc')}" value="${esc(f.loc)}" maxlength="120"></div></div>`;
+    if (k === 'task') h += `<div class="chips sm" role="group" aria-label="Priority">${['high', 'med', 'low'].map(x => `<button data-a="pri" data-p="${path}" data-i="${x}" aria-pressed="${f.pri === x}"><span class="dot ${x}" style="margin-right:6px"></span>${priLabel[x]}</button>`).join('')}<button data-a="nodate" data-p="${path}" class="btn g s">No date</button></div>`;
+    h += `<label class="f" for="${id('repKey')}">Repeat</label><select id="${id('repKey')}" data-f="${fp('repKey')}">${[['', 'Does not repeat'], ['day', 'Every day'], ['weekday', 'Weekdays'], ['week', 'Every week'], ['month', 'Every month'], ['year', 'Every year']].map(([v, l]) => `<option value="${v}"${f.repKey === v ? ' selected' : ''}>${l}</option>`).join('')}${f.repKey === 'custom' ? `<option value="custom" selected>${esc(E.describeRepeat(f.rec))}</option>` : ''}</select>`;
+    h += `<label class="f" for="${id('b')}">Details</label><textarea id="${id('b')}" data-f="${fp('b')}" rows="2" maxlength="400">${esc(f.b)}</textarea>`;
+    if (k === 'task') {
+      h += `<label class="f" for="${id('l')}">Link</label><input type="url" id="${id('l')}" data-f="${fp('l')}" value="${esc(f.l)}" placeholder="https://" inputmode="url">`;
+      h += `<label class="f">Steps</label>` + f.subs.map((s, i) => `<div class="sub${s.done ? ' done' : ''}">${o.preview ? '' : `<input type="checkbox" aria-label="Done" data-f="${fp('subs.' + i + '.done')}"${s.done ? ' checked' : ''}>`}<input type="text" data-f="${fp('subs.' + i + '.t')}" value="${esc(s.t)}" aria-label="Step ${i + 1}"><button class="btn g s" data-a="subdel" data-p="${path}" data-i="${i}" aria-label="Remove step">✕</button></div>`).join('') + `<button class="btn g s" data-a="subadd" data-p="${path}">+ Add a step</button>`;
+      if (f.fb && f.fb.length) h += `<div class="note"><b>If that is not possible</b><br>${f.fb.map(esc).join('<br>')}</div>`;
+      if (f.who) h += `<p class="mute sm">For: ${esc(f.who)}</p>`;
+    }
+  }
+  (f.notes || []).forEach(n => h += `<div class="note">${esc(n)}</div>`);
+  return h;
+}
 
-/* ================= Events ================= */
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.tagName==='SELECT'||b.type==='checkbox'||b.type==='time'||b.type==='text')return;const a=b.dataset.a,id=b.dataset.id,t=id&&byId(id);
-  const A={go:()=>go(b.dataset.t),add:()=>addMenu(),close:closeSheet,cancelpv:()=>{PV=null;closeSheet()},create:createFromPreview,
-   plan:()=>{const v=$('#qa').value.trim();if(v)plan(v,b.dataset.m)},clip:async()=>{try{$('#qa').value=await navigator.clipboard.readText()}catch(x){toast('Paste with long-press instead')}},
-   mic:()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R)return toast('Voice not supported here');const r=new R();r.lang=S.cfg.lang==='ms'?'ms-MY':'en-MY';r.onresult=ev=>{$('#qa').value+=ev.results[0][0].transcript};r.start()},
-   go25:()=>startFocus(id,25*60,'focus'),two:()=>startFocus(id,120,'two'),fin:()=>{closeSheet();if(F&&F.id===id){if(!F.over)S.fm+=Math.round((F.total*1000-(F.paused!=null?F.paused:Math.max(0,F.end-Date.now())))/1000);F=null;clearInterval(startFocus.i)}complete(id)},
-   sm:()=>breakDown(id),steps:()=>sheet(`<h1>${esc(t.title)}</h1>`+t.steps.map((s,i)=>`<div class="card">${i+1}. ${esc(s)}</div>`).join('')),
-   skip:()=>{S.skip.push(id);save();render()},snz:()=>snoozeSheet(id),
-   sn:()=>{if(!t.origRemind)t.origRemind=t.remindAt;ev('snooze');t.remindAt=new Date(Date.now()+b.dataset.m*60000).toISOString();t.remCount=0;t.snooze=(t.snooze||0)+1;touch(t);closeSheet();toast('Snoozed '+b.dataset.m+' min');render()},
-   blk:()=>{t.blocker=b.dataset.b==='Too big'?'big':b.dataset.b;touch(t);toast(t.blocker==='big'?'Next time: just the first step':'Noted')},
-   en:()=>{S.cfg.energy=S.cfg.energy===b.dataset.v?null:b.dataset.v;save();render()},
-   yes:()=>{t.status='open';touch(t);closeSheet();render()},no:()=>{t.status='cancelled';touch(t);closeSheet();render()},
-   keep:()=>{startFocus(id,25*60,'focus')},finish:()=>{closeSheet();F=null;complete(id)},brk:()=>{closeSheet();F=null;go('today')},
-   pause:()=>{if(F.paused==null){F.paused=F.end-Date.now()}else{F.end=Date.now()+F.paused;F.paused=null}render()},
-   stuck:()=>sheet(`<h1>Try this first</h1><div class="card now"><h1>${esc(firstStep(t))}</h1></div><div class="row"><button class="btn p" data-a="two" data-id="${id}">Do it for 2 minutes</button></div><details class="menu"><summary>Other options</summary><div class="row"><button class="btn" data-a="sm" data-id="${id}">Make it smaller</button><button class="btn" data-a="brk">Short break</button></div></details>`),
-   del:()=>{if(confirm('Delete this task?')){t.deleted=true;touch(t);closeSheet();render()}},perm:async()=>{const p=await Notification.requestPermission();toast(p==='granted'?'Notifications on':'Notifications blocked')},
-   ob:()=>{S.cfg.mode=b.dataset.m;S.onboarded=true;save();render()},mine:()=>{t.conflict=false;t.baseV=null;touch(t);closeSheet()},theirs:()=>{Object.assign(t,t.remote||{});t.conflict=false;t.dirty=false;delete t.remote;save();closeSheet();render()},
-   in:()=>auth('in',$('#em').value,$('#pw').value),up:()=>auth('up',$('#em').value,$('#pw').value),out:()=>{S.session=null;save();render()},syncnow:()=>{S.cfg.lastSync=null;sync()},
-   exp:()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(S.tasks,null,1)],{type:'application/json'}));const l=document.createElement('a');l.href=u;l.download='momentum-tasks.json';l.click()},
-   try:()=>{const d=new Date();d.setHours(20,0,0,0);if(d<=new Date())d.setDate(d.getDate()+1);t.remindAt=d.toISOString();t.snooze=0;t.remCount=0;t.adaptDismissed=true;touch(t);toast('Trying 8 PM');render()},
-   keept:()=>{t.adaptDismissed=true;touch(t);render()},
-   aft:()=>{const p=PV.out.tasks[+b.dataset.i],c=clash(p.scheduledAt);if(c){p.scheduledAt=p.remindAt=c.e;p.day=dayStr(new Date(c.e))}sheetPreview()},
-   push:()=>enablePush(),rnew:()=>sheet(`<h1>New routine</h1><input type="text" id="rt" placeholder="Morning" aria-label="Routine name"><p></p><textarea id="rs" placeholder="One step per line" aria-label="Steps"></textarea><p class="small mute">Daily reminder time (optional)</p><input type="time" id="rm" aria-label="Reminder time"><div class="row"><button class="btn p" data-a="rsave">Save routine</button></div>`),
-   rsave:()=>{const st=$('#rs').value.split('\n').map(x=>x.trim()).filter(Boolean).slice(0,15);if(!st.length)return toast('Add at least one step');S.routines.push({id:uid(),title:$('#rt').value.trim()||'Routine',steps:st,time:$('#rm').value||''});save();closeSheet();render()},
-   rgo:()=>{RT={id,i:0};S.level.starts++;ev('start');routineSheet()},rdone:()=>{RT.i++;routineSheet()},rskip:()=>{RT.i++;routineSheet()},
-   rdel:()=>{if(confirm('Remove this routine?')){S.routines=S.routines.filter(r=>r.id!==id);save();render()}},
-   chat:()=>chatOpen(),aiset:async()=>{aiSheet();await aiStatus();if($('#sheet').innerHTML.includes('Connect Qwen AI'))aiSheet()},aitest:async()=>{toast('Testing…');await aiTest();if($('#sheet').innerHTML.includes('Connect Qwen AI'))aiSheet();render()},cretry:()=>chatSend(true),
-   csend:()=>chatSend(),ctask:()=>{const m=CH.msgs[CH.msgs.length-1];if(m)plan(m.text,'paste');else toast('Send a message first')},cnew:()=>{CH={cid:null,msgs:[],busy:false};chatSheet()},
-   send:sendComposer,refine:refineNow,tell:()=>{closeSheet();go('today');setTimeout(()=>{const e=$('#cmp');e&&e.focus()},60)},paste:()=>sheetAdd(),
-   manual:()=>manualSheet({kind:'new'}),dumpq:()=>sheetAdd('dump'),editpv:()=>manualSheet({kind:'pv',i:+b.dataset.i}),msave:manualSave,det:()=>detailSheet(id),edit:()=>manualSheet({kind:'task',id}),
-   dup:()=>{const now=new Date().toISOString();S.tasks.push(Object.assign({},strip(t),{id:uid(),status:'open',doneAt:null,startedAt:null,snooze:0,remCount:0,afterId:null,cond:null,baseV:null,createdAt:now,updatedAt:now,dirty:true}));save();sync();closeSheet();toast('Duplicated');render()},
-   split:()=>{PV.pick='multi';PV.out=PV.r.multi;PV.on=PV.out.tasks.map(()=>true);PV.rem={};sheetPreview()},
-   merge:()=>{PV.pick='single';PV.out=PV.r.single;PV.on=PV.out.tasks.map(()=>true);PV.rem={};sheetPreview()},
-   clearDone:()=>{if(confirm('Remove all completed tasks?')){S.tasks.forEach(x=>{if(x.status==='done'&&!x.deleted){x.deleted=true;touch(x)}});render()}},
-   wipe:()=>{if(confirm('Delete saved original texts?')){S.tasks.forEach(x=>{if(x.source){x.source=null;x.dirty=true}});save();toast('Originals deleted')}}};
-  if(A[a]){e.preventDefault();A[a]()}});
-document.addEventListener('change',e=>{const b=e.target,a=b.dataset.a;if(!a)return;
-  if(a==='ics'){const f=b.files&&b.files[0];if(f)f.text().then(x=>{S.cal=parseICS(x);save();toast(S.cal.length+' events loaded');render()});return}
-  if(a==='cfg'){const k=b.dataset.k;S.cfg[k]=b.type==='checkbox'?b.checked:(k==='maxRem'?+b.value:b.value);save();if(['lang','theme','large'].includes(k))render();if(['qs','qe','priv','maxRem','mode'].includes(k))pushSync().catch(()=>{})}
-  else if(PV){const i=+b.dataset.i;if(a==='tog'){PV.on[i]=b.checked;sheetPreview()}else if(a==='ttl')PV.out.tasks[i].title=b.value.slice(0,120);else if(a==='keep'){PV.keep=b.checked}
-   else if(a==='sug'){const q=PV.out.tasks[i];if(b.value){const d=new Date();if(b.value==='tomorrow')d.setDate(d.getDate()+1);d.setHours(b.value==='tonight'?20:9,0,0,0);q.day=dayStr(d);q.daySource='explicit';q.scheduledAt=d.toISOString();q.remindAt=q.scheduledAt;q.remindSource='explicit';sheetPreview()}}
-   else if(a==='rem'){PV.rem[i]=b.value?atTime(PV.out.tasks[i].day,...b.value.split(':').map(Number)).toISOString():null}}});
-function route(m){if(!m)return;if(m.act==='add'){sheetAdd();return}if(m.act==='now'){go('today');return}if(!m.id)return;if(String(m.id).startsWith('r:')){RT={id:m.id.slice(2),i:0};routineSheet();return}const t=byId(m.id);if(!t)return;if(m.act==='start')startFocus(t.id,120,'two');else if(m.act==='done')complete(t.id);else if(m.act==='snooze'){tab='today';render();snoozeSheet(t.id)}}
-function updBar(reg){if($('#upd'))return;const d=document.createElement('div');d.id='upd';d.setAttribute('role','status');d.innerHTML='<span>Nemu has been updated.</span><button>Refresh</button>';document.body.appendChild(d);d.querySelector('button').onclick=()=>reg.waiting&&reg.waiting.postMessage('SKIP')}
-if('serviceWorker'in navigator){const had=!!navigator.serviceWorker.controller;let rl=false;
-  navigator.serviceWorker.register('sw.js').then(reg=>{if(reg.waiting&&had)updBar(reg);reg.addEventListener('updatefound',()=>{const w=reg.installing;w&&w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)updBar(reg)})})}).catch(()=>{});
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!rl){rl=true;location.reload()}});
-  navigator.serviceWorker.addEventListener('message',e=>e.data&&e.data.mm&&route(e.data))}
-addEventListener('keydown',e=>{const id=e.target&&e.target.id;if(e.key!=='Enter'||e.shiftKey)return;if(id==='cin'){e.preventDefault();chatSend()}else if(id==='cmp'){e.preventDefault();sendComposer()}else if(id==='fu'){e.preventDefault();refineNow()}});
-addEventListener('input',e=>{if(e.target&&e.target.id==='cmp'){e.target.style.height='auto';e.target.style.height=Math.min(e.target.scrollHeight,160)+'px'}});
-addEventListener('online',sync);addEventListener('hashchange',()=>{const p=new URLSearchParams(location.hash.slice(1));route({act:p.get('act'),id:p.get('id')})});
-(async()=>{let st=await idbGet('state'),mig=false;if(!st){try{st=JSON.parse(localStorage.getItem('mm')||'null');mig=!!st}catch(e){}}
-  if(st){S=Object.assign({},DEF,st);S.cfg=Object.assign({},DEF.cfg,st.cfg)}
-  delete S.ms;delete S.msOk;['msClient','msTenant','useCopilot','aiUrl'].forEach(k=>delete S.cfg[k]);try{['ms_v','ms_s','ms_open'].forEach(k=>sessionStorage.removeItem(k))}catch(e){}   // purge old Copilot tokens/settings
-  const td=dayStr(new Date());if(S.lastOpen&&S.lastOpen!==td)S.skip=[];S.lastOpen=td;save();if(mig)try{localStorage.removeItem('mm')}catch(e){}
-  render();setInterval(checkReminders,20000);checkReminders();sync();pushSync().catch(()=>{});
-  aiStatus().then(()=>{if(tab==='you')render()});
-  const q=new URLSearchParams(location.search),sh=[q.get('title'),q.get('text'),q.get('url')].filter(Boolean).join('\n');
-  if(sh){history.replaceState(null,'',location.pathname);plan(sh,'paste')}
-  if(location.hash.includes('act=')){const p=new URLSearchParams(location.hash.slice(1));route({act:p.get('act'),id:p.get('id')})}
+/* ---------- tasks: create / change ---------- */
+function commit(forms) {
+  let n = 0; const made = [];
+  for (const f of forms) {
+    const r = fromForm(f); if (r.error) return { error: r.error };
+    made.push(r);
+  }
+  snap();
+  made.forEach(r => {
+    if (r.kind === 'task') S.tasks.push(cleanTask(Object.assign({ id: uid(), created: Date.now() }, r.v)));
+    else if (r.kind === 'event') S.events.push(cleanEvent(Object.assign({ id: uid(), src: 'user' }, r.v)));
+    else S.counts.push(cleanCount(Object.assign({ id: uid(), pin: S.counts.length < 2 }, r.v)));
+    n++;
+  });
+  return { n };
+}
+function finish(id) {
+  const t = S.tasks.find(x => x.id === id); if (!t || t.done) return;
+  snap(); t.done = true; t.doneAt = Date.now();
+  if (t.rec) { const nx = E.nextDue(t, new Date()); if (nx) { const c = Object.assign({}, JSON.parse(JSON.stringify(t)), { id: uid(), d: nx, done: false, doneAt: null, nk: null, sn: null, small: false, created: Date.now() }); c.subs.forEach(s => s.done = false); S.tasks.push(c); } }
+  closeBanner(id);
+}
+const find = id => S.tasks.find(x => x.id === id);
+function findTasks(q) {
+  const w = String(q).toLowerCase().split(/\W+/).filter(x => x.length > 2); if (!w.length) return [];
+  return openTasks().map(t => ({ t, sc: w.filter(x => t.t.toLowerCase().includes(x)).length / w.length })).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc || rank(a.t, b.t));
+}
+
+/* ---------- assistant: only Nemu functions ---------- */
+const rowBtn = t => `<li><button class="btn g s" data-a="open" data-i="${esc(t.id)}">${esc(t.t)}</button> <span class="mute sm">${esc(fmtWhen(t.d, t.tm))}</span></li>`;
+function reply(html) { R = { html }; render(); }
+function answerQuery(q) {
+  const o = openTasks(), now = Date.now();
+  if (q === 'next') { const t = o[0]; return t ? `<b>Next: ${esc(t.t)}</b><br><span class="mute sm">${esc(fmtWhen(t.d, t.tm) || 'No date')}</span><div class="row"><button class="btn p" data-a="focus" data-i="${esc(t.id)}">Start</button><button class="btn" data-a="done" data-i="${esc(t.id)}">Done</button></div>` : 'Nothing is waiting. Tell me one thing to remember.'; }
+  if (q === 'today') { const a = dayStart(now), L = o.filter(t => t.d != null && dayStart(t.d) <= a), ev = eventsOn(a); return (L.length || ev.length) ? `<b>Today</b><ul>${L.map(rowBtn).join('')}${ev.map(x => `<li>${esc(x.ev.t)} <span class="mute sm">${x.ev.tm ? new Date(x.s).toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' }) : 'All day'}</span></li>`).join('')}</ul>` : 'Nothing is due today.'; }
+  if (q === 'overdue') { const L = o.filter(isOver); return L.length ? `<b>Overdue (${L.length})</b><ul>${L.map(rowBtn).join('')}</ul>` : 'Nothing is overdue.'; }
+  if (q === 'tasks') return o.length ? `<b>Open tasks (${o.length})</b><ul>${o.slice(0, 8).map(rowBtn).join('')}</ul>${o.length > 8 ? '<p class="mute sm">Showing 8. See Tasks for the rest.</p>' : ''}` : 'No open tasks.';
+  if (q === 'events') { const from = dayStart(now), L = S.events.flatMap(ev => occurrences(ev, from, from + 30 * 864e5)).sort((a, b) => a.s - b.s).slice(0, 8); return L.length ? `<b>Next events</b><ul>${L.map(x => `<li>${esc(x.ev.t)} <span class="mute sm">${esc(fmtWhen(x.s, x.ev.tm))}</span></li>`).join('')}</ul>` : 'No events in the next 30 days.'; }
+  if (q === 'countdowns') { const L = S.counts.slice().sort((a, b) => a.at - b.at); return L.length ? `<b>Countdowns</b><ul>${L.map(c => `<li>${esc(c.t)} <span class="mute sm">${daysTo(c.at) >= 0 ? daysTo(c.at) + ' days' : Math.abs(daysTo(c.at)) + ' days ago'}</span></li>`).join('')}</ul>` : 'No countdowns yet. Try: Countdown to Hari Raya on 10 March 2027.'; }
+  if (q === 'count') return `You have <b>${o.length}</b> open task${o.length === 1 ? '' : 's'}, ${o.filter(isOver).length} overdue.`;
+  return '';
+}
+function doVerb(verb, target) {
+  if (verb === 'start' && !target) { const t = openTasks()[0]; if (!t) return reply('Nothing to start. Add a task first.'); R = null; return A.focus(t.id); }
+  const hits = findTasks(target);
+  if (!hits.length) return reply(`I could not find an open task like “${esc(target)}”.`);
+  if (hits.length > 1 && hits[0].sc === hits[1].sc && hits[0].sc < 1) return reply(`<b>Which one?</b><ul>${hits.slice(0, 4).map(h => `<li><button class="btn g s" data-a="${verb === 'start' ? 'focus' : verb === 'later' ? 'later' : verb === 'delete' ? 'del' : 'done'}" data-i="${esc(h.t.id)}">${esc(h.t.t)}</button></li>`).join('')}</ul>`);
+  const t = hits[0].t; R = null;
+  if (verb === 'done') { finish(t.id); save(); render(); toast('Done: ' + t.t.slice(0, 40), true); }
+  else if (verb === 'delete') { snap(); t.deleted = true; t.done = true; save(); render(); toast('Deleted', true); }
+  else if (verb === 'later') { snap(); t.d = addDays(dayStart(Date.now()), 1); t.tm = false; t.nk = null; save(); render(); toast('Moved to tomorrow', true); }
+  else if (verb === 'start') A.focus(t.id);
+}
+async function ask() {
+  if (busy || !draft.trim()) return; const text = draft.trim(); busy = true; R = null; P = null;
+  const r = E.route(text);
+  if (r.type === 'add') {
+    const res = r.result; if (res.items[0] && res.items[0].kind === 'task') { res.items[0] = await aiRefine(text, res.items[0]); }
+    P = { res, mode: 'one', forms: res.items.map(toForm), dupOk: false }; busy = false; render(); return;
+  }
+  busy = false;
+  if (r.type === 'query') { draft = ''; return reply(answerQuery(r.q)); }
+  if (r.type === 'do') { draft = ''; return doVerb(r.verb, r.target); }
+  draft = '';
+  if (r.type === 'help') return reply((r.greeting ? 'Hi. ' : '') + `I only handle Nemu things. Try:<ul><li>“Call mum tomorrow at 5pm”</li><li>“Esok jam 9 semak stok dan hantar laporan”</li><li>“Meeting with Ali Friday 2pm to 3pm at Menara KL”</li><li>“Countdown to Hari Raya on 10 March 2027”</li><li>“What's next?”, “Show overdue”, “Done call mum”</li></ul>`);
+  if (r.type === 'refuse') return reply(`I only help with your tasks, events, countdowns and reminders, so I can't answer that. Say what you need to remember, for example “Pay bills Friday 5pm”.`);
+  render();
+}
+
+/* ---------- reminders while the app is open ---------- */
+async function notify(title, body, id) {
+  if (!('Notification' in window) || Notification.permission !== 'granted' || !S.notif) return;
+  try { const reg = await navigator.serviceWorker.getRegistration(); const opt = { body, tag: 'nemu-' + id, icon: './icon-192.png', badge: './icon-192.png', data: { id }, vibrate: [200, 100, 200] }; if (reg) await reg.showNotification(title, opt); else new Notification(title, opt); } catch (e) {}
+}
+function banner(id, html) { if (bannerSeen.has(id)) return; bannerSeen.add(id); $('#banner').insertAdjacentHTML('beforeend', `<div class="card" data-b="${esc(id)}">${html}<div class="row"><button class="btn g s" data-a="bx" data-i="${esc(id)}">Dismiss</button></div></div>`); }
+function closeBanner(id) { document.querySelectorAll('#banner [data-b]').forEach(e => { if (e.dataset.b === id) e.remove(); }); }
+function fire(t) {
+  banner(t.id, `<b>${esc(t.t)}</b><br><span class="mute sm">${esc(fmtWhen(t.d, t.tm))}</span><div class="row"><button class="btn p s" data-a="focus" data-i="${esc(t.id)}">Start</button><button class="btn s" data-a="done" data-i="${esc(t.id)}">Done</button><button class="btn s" data-a="snooze" data-i="${esc(t.id)}">In 10 min</button></div>`);
+  notify(t.t, fmtWhen(t.d, t.tm), t.id); try { navigator.userActivation && navigator.userActivation.hasBeenActive && navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) {}
+}
+function tick() {
+  const now = Date.now(); let changed = false, missed = 0;
+  S.tasks.forEach(t => {
+    if (t.done || t.deleted || t.d == null) return; const at = t.sn || remAt(t); if (at == null || at > now || t.nk === at) return;
+    t.nk = at; changed = true; if (at < loadedAt - 6e4 && !t.sn) { missed++; return; } fire(t);
+  });
+  S.events.forEach(ev => { if (!ev.tm) return; const o = occurrences(ev, now, now + 15 * 6e4)[0]; if (o && o.s - now <= 10 * 6e4 && ev.nk !== o.s) { ev.nk = o.s; changed = true; banner('ev' + ev.id + o.s, `<b>${esc(ev.t)}</b><br><span class="mute sm">Starts ${esc(fmtWhen(o.s, true))}${ev.loc ? ' at ' + esc(ev.loc) : ''}</span>`); notify(ev.t, 'Starts ' + fmtWhen(o.s, true), ev.id); } });
+  if (missed && !tick.sum) { tick.sum = 1; banner('missed', `<b>${missed} reminder${missed > 1 ? 's' : ''} passed while Nemu was closed</b><div class="row"><button class="btn p s" data-a="showover">Show them</button></div>`); }
+  if (changed) { try { localStorage.setItem(K, JSON.stringify(S)); } catch (e) {} if (tab === 'today' || tab === 'tasks') softRender(); }
+}
+function softRender() { const a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return; if ($('#sheet').classList.contains('on')) return; render(); }
+
+/* ---------- focus ---------- */
+let fiv = null;
+function fshow() {
+  const t = find(F.id); if (!t) return fclose(); const left = F.run ? Math.max(0, Math.ceil((F.end - Date.now()) / 1000)) : F.left;
+  $('#sheet').innerHTML = `<div><h1>${esc(t.t)}</h1>${t.l ? `<p><a href="${esc(t.l)}" target="_blank" rel="noopener">Open link ↗</a></p>` : ''}<p class="mute">${F.len === 120 ? 'Two minutes. Just begin.' : Math.round(F.len / 60) + ' minutes. One thing only.'}</p><div class="chips sm">${[2, 10, 25].map(m => `<button data-a="flen" data-i="${m}" aria-pressed="${F.len === m * 60}">${m} min</button>`).join('')}</div><div class="bar"><i id="fb" style="width:${100 * (F.len - left) / F.len}%"></i></div><p class="big" id="ft">${Math.floor(left / 60)}:${pad(left % 60)}</p><div class="row"><button class="btn p" data-a="fgo">${F.run ? 'Pause' : (left < F.len ? 'Resume' : 'Start')}</button><button class="btn" data-a="fdone">I'm done</button><button class="btn g" data-a="fx">Close</button></div></div>`; $('#sheet').classList.add('on');
+}
+function ftick() {
+  if (!F || !F.run) return; const left = Math.max(0, Math.ceil((F.end - Date.now()) / 1000)); const ft = $('#ft'), fb = $('#fb');
+  if (ft) ft.textContent = Math.floor(left / 60) + ':' + pad(left % 60); if (fb) fb.style.width = 100 * (F.len - left) / F.len + '%';
+  if (left <= 0) { F.run = false; F.left = 0; clearInterval(fiv); const t = find(F.id); toast('Time is up. Keep going or stop. Both are fine.'); notify('Nemu focus', 'Time is up' + (t ? ': ' + t.t : ''), 'focus'); try { navigator.userActivation && navigator.userActivation.hasBeenActive && navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) {} fshow(); }
+}
+function fclose() { clearInterval(fiv); F = null; sheetClose(); }
+function sheetClose() { $('#sheet').classList.remove('on'); $('#sheet').innerHTML = ''; ED = null; }
+
+/* ---------- voice ---------- */
+let REC = null;
+function stopVoice() { try { REC && REC.stop(); } catch (e) {} REC = null; document.querySelectorAll('.mic').forEach(b => b.classList.remove('on')); }
+function voice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return toast('Voice typing is not supported in this browser. Use the microphone on your keyboard instead.');
+  if (REC) return stopVoice();
+  const r = new SR(); r.lang = S.voiceLang; r.interimResults = true; r.continuous = false; REC = r;
+  r.onresult = e => { let txt = '', fin = false; for (const x of e.results) { txt += x[0].transcript; if (x.isFinal) fin = true; } draft = txt; const ta = $('#c'); if (ta) ta.value = txt; if (fin) { stopVoice(); ask(); } };
+  r.onerror = e => { stopVoice(); toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'The microphone is blocked. Allow it in your browser settings.' : 'Did not catch that. Tap the microphone and try again.'); };
+  r.onend = () => { REC = null; document.querySelectorAll('.mic').forEach(b => b.classList.remove('on')); };
+  try { r.start(); document.querySelectorAll('.mic').forEach(b => b.classList.add('on')); toast('Listening...'); } catch (e) { stopVoice(); }
+}
+
+/* ---------- optional background reminders (Supabase + Web Push). Off unless set in You > Advanced ---------- */
+const sbOn = () => !!(S.cfg.sbUrl && S.cfg.sbKey && S.cfg.vapid);
+async function auth() {
+  let a = JSON.parse(localStorage.getItem(K + '-auth') || 'null'); const now = Date.now() / 1000; if (a && a.exp > now + 60) return a;
+  const tries = [...(a ? [['/auth/v1/token?grant_type=refresh_token', { refresh_token: a.rt }]] : []), ['/auth/v1/signup', {}]];
+  for (const [u, b] of tries) { const r = await fetch(S.cfg.sbUrl + u, { method: 'POST', headers: { apikey: S.cfg.sbKey, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); if (r.ok) { const j = await r.json(); a = { tok: j.access_token, uid: j.user.id, exp: j.expires_at, rt: j.refresh_token }; localStorage.setItem(K + '-auth', JSON.stringify(a)); return a; } }
+  throw new Error('sign-in failed (turn on Anonymous sign-ins in Supabase)');
+}
+async function dbPost(path, mk) { const a = await auth(), r = await fetch(S.cfg.sbUrl + '/rest/v1/' + path, { method: 'POST', headers: { apikey: S.cfg.sbKey, Authorization: 'Bearer ' + a.tok, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(mk(a.uid)) }); if (!r.ok) throw new Error('database ' + r.status); }
+let st = null;
+function syncRem() {
+  clearTimeout(st); if (!S.push || !sbOn()) return;
+  st = setTimeout(async () => { try { const rows = S.tasks.filter(t => t.d != null && !t.deleted).slice(-300).map(t => ({ client_id: String(t.id), title: t.t, link: t.l, remind_at: new Date(remAt(t)).toISOString(), done: !!t.done })); if (rows.length) await dbPost('reminders', u => rows.map(r => ({ ...r, user_id: u }))); } catch (e) {} }, 1500);
+}
+const u8 = b => { const r = atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+async function enablePush() {
+  if (!sbOn()) return toast('Add the Supabase URL, key and VAPID key under Advanced first');
+  if (!('serviceWorker' in navigator && 'PushManager' in window)) return toast('This browser cannot do background reminders. On iPhone, add Nemu to the Home Screen first.');
+  if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them in browser settings.');
+  try { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(S.cfg.vapid) }); await dbPost('push_subscriptions', uid2 => ({ endpoint: sub.endpoint, user_id: uid2, sub: sub.toJSON() })); S.push = true; S.notif = true; save(); render(); toast('Background reminders are on'); } catch (e) { toast('Could not turn on reminders: ' + e.message); }
+}
+
+/* ---------- views ---------- */
+const link = t => t.l ? `<p><a href="${esc(t.l)}" target="_blank" rel="noopener">Open link ↗</a></p>` : '';
+const whenLine = t => [t.d != null ? `<span class="${isOver(t) ? 'over' : ''}">${esc(fmtWhen(t.d, t.tm))}${isOver(t) ? ' · overdue' : ''}</span>` : '', t.rec ? `<span class="tag">↻ ${esc(E.describeRepeat(t.rec))}</span>` : ''].filter(Boolean).join(' ');
+function composer() {
+  return `<div class="card"><div class="cw"><textarea id="c" rows="1" placeholder="Tell Nemu once. e.g. Pay bills Friday 5pm" aria-label="Tell Nemu">${esc(draft)}</textarea><button class="mic${REC ? ' on' : ''}" data-a="mic" aria-label="Speak">🎙</button><button class="send" data-a="send" aria-label="Preview">↑</button></div></div>`;
+}
+function replyCard() { return R ? `<div class="card bot" role="status">${R.html}<div class="row"><button class="btn g s" data-a="rx">Close</button></div></div>` : ''; }
+function previewCard() {
+  if (!P) return ''; const split = P.mode === 'split', can = P.res.split && P.res.split.length > 1;
+  const dups = P.forms.map(dupOf).filter(Boolean);
+  return `<div class="card"><p class="mute sm">Check before it is saved</p>` + P.forms.map((f, i) => `<div ${i ? 'style="border-top:1px solid var(--line);margin-top:14px;padding-top:6px"' : ''}>${formHTML('p' + i, f, { kindPick: true, preview: true })}${clash(Object.assign({}, { tm: !!f.time, d: fromKey(f.date, f.time) })) && f.kind === 'task' && f.time ? `<p class="warn sm">Clashes with ${esc(clash({ tm: true, d: fromKey(f.date, f.time) }).ev.t)}</p>` : ''}</div>`).join('') +
+    (dups.length && !P.dupOk ? `<div class="note warn">Looks like a task you already have: ${esc(dups[0].t)}</div>` : '') +
+    `<div class="row"><button class="btn p" data-a="create">${dups.length && !P.dupOk ? 'Create anyway' : split ? 'Create ' + P.forms.length + ' tasks' : 'Create'}</button>${can ? `<button class="btn" data-a="mode">${split ? 'Keep as one' : 'Split into ' + P.res.split.length}</button>` : ''}<button class="btn g" data-a="cancel">Cancel</button></div></div>`;
+}
+function nowCard() {
+  const o = openTasks(), t = o[0];
+  if (!t) return `<div class="card"><h1>Nothing is waiting.</h1><p class="mute">Type or say one thing above. Nemu will hold it until it matters.</p></div>`;
+  const next = t.subs.find(s => !s.done);
+  return `<div class="now"><p class="mute sm">Now${isOver(t) ? ' · overdue' : ''}</p><h1>${esc(t.t)}</h1><p>${whenLine(t)}</p>${t.b ? `<p class="mute">${esc(t.b)}</p>` : ''}${next ? `<p><b>First step:</b> ${esc(next.t)}</p>` : ''}${t.small ? `<p><b>First step:</b> open it and look at it for 2 minutes. That counts.</p>` : ''}${S.energy === 'Low' && !t.small ? `<p class="mute sm">Low energy today. Try the smaller version.</p>` : ''}${link(t)}<div class="row"><button class="btn p" data-a="focus" data-i="${esc(t.id)}">Start</button><button class="btn" data-a="small" data-i="${esc(t.id)}">Make it smaller</button><button class="btn" data-a="done" data-i="${esc(t.id)}">Done</button><button class="btn g" data-a="later" data-i="${esc(t.id)}">Later</button></div></div>`;
+}
+function taskRow(t, o) {
+  o = o || {}; const p = subPct(t);
+  return `<div class="card tk"><button class="chk${t.done ? ' on' : ''}" data-a="${t.done ? 'undone' : 'done'}" data-i="${esc(t.id)}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}">${t.done ? '✓' : ''}</button><div class="body" data-a="open" data-i="${esc(t.id)}" tabindex="0" role="button"><b><span class="dot ${t.pri}"></span>${esc(t.t)}</b><div class="sm mute">${whenLine(t)}${t.subs.length ? ` <span class="tag">${t.subs.filter(s => s.done).length}/${t.subs.length} steps</span>` : ''}</div>${t.b && !o.compact ? `<div class="sm mute">${esc(t.b.slice(0, 90))}</div>` : ''}${p != null ? `<div class="prog"><i style="width:${p}%"></i></div>` : ''}</div></div>`;
+}
+function countdownCards(max) {
+  const L = S.counts.filter(c => daysTo(c.at) >= 0).sort((a, b) => (b.pin - a.pin) || (a.at - b.at)).slice(0, max); if (!L.length) return '';
+  return L.map(c => { const n = daysTo(c.at); return `<div class="card cnt"><div class="n">${n === 0 ? '🎉' : n}</div><div><b>${esc(c.t)}</b><div class="mute sm">${n === 0 ? 'Today' : n === 1 ? 'day to go · tomorrow' : 'days to go · ' + esc(fmtWhen(c.at, false))}</div></div></div>`; }).join('');
+}
+function agenda() {
+  const L = eventsOn(dayStart(Date.now())); return L.length ? `<h2>Calendar today</h2>` + L.map(x => `<div class="card tr"><div><b>${esc(x.ev.t)}</b><span class="mute sm">${x.ev.tm ? new Date(x.s).toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' }) : 'All day'}${x.ev.loc ? ' · ' + esc(x.ev.loc) : ''}</span></div></div>`).join('') : '';
+}
+function strip() { return `<div class="strip"><button data-a="go" data-i="well"><b>${S.water}/8</b><span class="mute sm">glasses of water</span></button><button data-a="go" data-i="well"><b>${S.meals.length}/4</b><span class="mute sm">meals logged</span></button><button data-a="go" data-i="well"><b>${S.move}</b><span class="mute sm">minutes moving</span></button></div>`; }
+function vToday() {
+  const o = openTasks().slice(1, 6);
+  return `<h1>${hello()}</h1><p class="mute">How is your energy?</p><div class="chips">${['Low', 'Medium', 'High'].map(e => `<button aria-pressed="${S.energy === e}" data-a="energy" data-i="${e}">${e}</button>`).join('')}</div>${composer()}${replyCard()}${previewCard()}${nowCard()}` +
+    (o.length ? `<h2>Next</h2>` + o.map(t => taskRow(t, { compact: true })).join('') : '') + countdownCards(2) + agenda() + `<h2>Today's body check</h2>${strip()}`;
+}
+function vTasks() {
+  const now = Date.now(), a = dayStart(now); let L;
+  if (filt === 'done') L = doneTasks(); else { L = openTasks(); if (filt === 'today') L = L.filter(t => t.d != null && dayStart(t.d) <= a); if (filt === 'over') L = L.filter(isOver); }
+  if (pfilt !== 'all') L = L.filter(t => t.pri === pfilt);
+  const q = ($('#sq') && $('#sq').value || '').toLowerCase(); if (q) L = L.filter(t => (t.t + ' ' + (t.b || '')).toLowerCase().includes(q));
+  return `<h1>Tasks</h1><input type="text" id="sq" placeholder="Search" aria-label="Search tasks" value="${esc(q)}"><div class="chips sm">${[['open', 'Open'], ['today', 'Today'], ['over', 'Overdue'], ['done', 'Done']].map(([k, l]) => `<button data-a="filt" data-i="${k}" aria-pressed="${filt === k}">${l}</button>`).join('')}</div><div class="chips sm">${[['all', 'Any priority'], ['high', 'High'], ['med', 'Medium'], ['low', 'Low']].map(([k, l]) => `<button data-a="pfilt" data-i="${k}" aria-pressed="${pfilt === k}">${l}</button>`).join('')}</div>` +
+    (L.length ? L.map(t => taskRow(t)).join('') : `<p class="mute">${filt === 'done' ? 'Nothing completed yet.' : 'Nothing here. Add one from Today.'}</p>`) + (filt === 'done' && L.length ? `<button class="btn g" data-a="clear">Clear done</button>` : '');
+}
+function calData() {
+  if (!CAL) { const n = new Date(); CAL = { y: n.getFullYear(), m: n.getMonth(), sel: dKey(Date.now()) }; } return CAL;
+}
+function vPlan() {
+  const c = calData(), first = new Date(c.y, c.m, 1), start = new Date(c.y, c.m, 1 - first.getDay()), todayK = dKey(Date.now());
+  const from = start.getTime(), to = addDays(from, 42), evs = S.events.flatMap(ev => occurrences(ev, from, to)), map = {};
+  evs.forEach(o => { const k = dKey(o.s); (map[k] = map[k] || { e: 0, t: 0 }).e++; });
+  S.tasks.filter(t => !t.done && !t.deleted && t.d != null).forEach(t => { const k = dKey(t.d); (map[k] = map[k] || { e: 0, t: 0 }).t++; });
+  S.counts.forEach(x => { const k = dKey(x.at); (map[k] = map[k] || { e: 0, t: 0 }).e++; });
+  let cells = ''; for (let i = 0; i < 42; i++) { const d = addDays(from, i), k = dKey(d), dd = new Date(d), m = map[k]; cells += `<button class="${dd.getMonth() !== c.m ? 'out ' : ''}${k === todayK ? 'today ' : ''}${k === c.sel ? 'sel' : ''}" data-a="day" data-i="${k}" aria-label="${esc(dd.toDateString())}">${dd.getDate()}${m ? `<i>${m.e ? '<b></b>' : ''}${m.t ? '<b class="t"></b>' : ''}</i>` : ''}</button>`; }
+  const day0 = fromKey(c.sel), dayEv = eventsOn(day0), dayTk = S.tasks.filter(t => !t.done && !t.deleted && t.d != null && dKey(t.d) === c.sel).sort(rank), dayCt = S.counts.filter(x => dKey(x.at) === c.sel);
+  const cnts = S.counts.slice().sort((a, b) => a.at - b.at);
+  return `<h1>Plan</h1><div class="card"><div class="tr"><button class="btn g s" data-a="mprev" aria-label="Previous month">‹</button><b>${new Date(c.y, c.m, 1).toLocaleDateString('en-MY', { month: 'long', year: 'numeric' })}</b><button class="btn g s" data-a="mnext" aria-label="Next month">›</button></div><div class="cal" style="margin-top:10px">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<div class="h">${x}</div>`).join('')}${cells}</div><div class="row"><button class="btn s" data-a="mtoday">Today</button><button class="btn p s" data-a="newev">+ Event</button><button class="btn s" data-a="newcd">+ Countdown</button></div></div>` +
+    `<h2>${esc(new Date(day0).toLocaleDateString('en-MY', { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>` +
+    (dayEv.length || dayTk.length || dayCt.length ? dayEv.map(x => `<div class="card tr"><div><b>${esc(x.ev.t)}</b><span class="mute sm">${x.ev.tm ? esc(new Date(x.s).toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' }) + ' to ' + new Date(x.e).toLocaleTimeString('en-MY', { hour: 'numeric', minute: '2-digit' })) : 'All day'}${x.ev.loc ? ' · ' + esc(x.ev.loc) : ''}${x.ev.rec ? ' · ↻ ' + esc(E.describeRepeat(x.ev.rec)) : ''}</span></div><button class="btn g s" data-a="evedit" data-i="${esc(x.ev.id)}">Edit</button></div>`).join('') + dayTk.map(t => taskRow(t, { compact: true })).join('') + dayCt.map(x => `<div class="card tr"><div><b>🎉 ${esc(x.t)}</b></div></div>`).join('') : `<p class="mute">Nothing on this day.</p>`) +
+    `<h2>Countdowns</h2>` + (cnts.length ? cnts.map(x => { const n = daysTo(x.at); return `<div class="card cnt"><div class="n">${Math.abs(n)}</div><div style="flex:1"><b>${esc(x.t)}</b><div class="mute sm">${n >= 0 ? (n === 0 ? 'today' : 'days to go') : 'days ago'} · ${esc(fmtWhen(x.at, false))}</div></div><div><button class="btn g s" data-a="cdpin" data-i="${esc(x.id)}" aria-pressed="${x.pin}">${x.pin ? '★' : '☆'}</button><button class="btn g s d" data-a="cddel" data-i="${esc(x.id)}" aria-label="Delete countdown">✕</button></div></div>`; }).join('') : `<p class="mute">Say “Countdown to Hari Raya on 10 March 2027” or tap + Countdown. Starred ones show on Today.</p>`);
+}
+function vWell() {
+  return `<h1>Wellbeing</h1><p class="mute">Simple counts. No streaks, no guilt. Resets each morning.</p>
+  <div class="card"><b>Water</b><div class="drops">${Array.from({ length: 8 }, (_, i) => `<i class="${i < S.water ? 'on' : ''}"></i>`).join('')}</div><div class="row"><button class="btn p" data-a="water" data-i="1">+ A glass</button><button class="btn" data-a="water" data-i="-1">Undo</button></div></div>
+  <div class="card"><b>Meals today</b><div class="chips">${['Breakfast', 'Lunch', 'Dinner', 'Snack'].map(m => `<button aria-pressed="${S.meals.includes(m)}" data-a="meal" data-i="${m}">${m}</button>`).join('')}</div><p class="mute sm">Nemu does not count calories yet. It only notes that you ate.</p></div>
+  <div class="card"><b>Movement</b><p class="big">${S.move}<span class="mute sm"> min</span></p><div class="row"><button class="btn p" data-a="move" data-i="5">+ 5 min</button><button class="btn" data-a="move" data-i="10">+ 10 min</button><button class="btn g" data-a="move" data-i="-5">Undo</button></div></div>
+  <div class="card"><b>Plan a meal</b><p class="mute sm">Turns into a normal Nemu task.</p><input type="text" id="dish" placeholder="e.g. Nasi lemak for dinner"><div class="row"><button class="btn p" data-a="dish">Make it a task</button></div></div>`;
+}
+function vYou() {
+  const base = location.origin + location.pathname.replace(/index\.html$/, '');
+  const notifState = !('Notification' in window) ? 'Not supported in this browser.' : Notification.permission === 'denied' ? 'Blocked in your browser settings.' : S.notif && Notification.permission === 'granted' ? 'On for this device.' : 'Off.';
+  return `<h1>You</h1>
+  <div class="card"><b>Your name</b><input type="text" id="nm" value="${esc(S.name)}" placeholder="Optional" maxlength="40"><div class="row"><button class="btn p" data-a="name">Save name</button></div></div>
+  <div class="card"><b>Theme</b><div class="chips">${['auto', 'light', 'dark'].map(x => `<button aria-pressed="${S.theme === x}" data-a="theme" data-i="${x}">${x}</button>`).join('')}</div></div>
+  <div class="card"><b>Reminders</b><p class="mute sm">${esc(notifState)} Alerts show while Nemu is open or installed on your Home Screen. Tasks with a date but no time remind you at:</p><input type="time" id="rt" value="${esc(S.remTime)}" aria-label="Default reminder time"><div class="row"><button class="btn p" data-a="notif">${S.notif ? 'Send a test' : 'Turn on alerts'}</button>${S.notif ? '<button class="btn" data-a="notifoff">Turn off</button>' : ''}</div><p class="mute sm">On iPhone, add Nemu to the Home Screen first. Alerts when the app is fully closed need background reminders (Advanced) or the Android app.</p></div>
+  <div class="card"><b>Voice and assistants</b><p class="mute sm">Tap the microphone on Today and speak. Say it like: <i>Remind me to call Aisha tomorrow at 3pm</i>. Say what, then when. Hard to catch: “do that thing later”.</p><label class="f" for="vl">Voice language</label><select id="vl">${[['en-MY', 'English (Malaysia)'], ['ms-MY', 'Bahasa Melayu'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)']].map(([v, l]) => `<option value="${v}"${S.voiceLang === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+  <details style="margin-top:12px"><summary><b>Siri and Google Assistant</b></summary><p class="sm">Nemu opens a preview from a link, so nothing is saved until you confirm. Your link:</p><input type="text" readonly id="lk" value="${esc(base + '?add=')}" onfocus="this.select()"><p class="sm"><b>iPhone:</b> Shortcuts > New Shortcut > <i>Ask for Input</i> (Text) > <i>Open URLs</i> with the link above followed by the Provided Input. Name it “Hi Nemu”, then say “Hey Siri, Hi Nemu”.</p><p class="sm"><b>Android:</b> install Nemu from the browser menu. Then Share any text to Nemu, or say “Hey Google, open Nemu” and tap the microphone. Google Routines can open the link with your own words.</p></details></div>
+  <div class="card"><b>Helper for understanding tasks (optional)</b><p class="mute sm">Offline reading always works. If you run your own server (for example Qwen behind a function), paste its https address. It only reads your text and returns task fields. It cannot chat, and Nemu checks everything it returns.</p><input type="url" id="ai" value="${esc(S.cfg.ai)}" placeholder="https://your-server/functions/v1/interpret" inputmode="url"><div class="row"><button class="btn p" data-a="aisave">Save</button><button class="btn" data-a="aitest">Test</button></div></div>
+  <div class="card"><b>Calendar and backup</b><p class="mute sm">Import or export .ics for Google, Outlook or Apple Calendar. ${S.events.length} events saved.</p><input type="file" id="ics" accept=".ics,text/calendar"><div class="row"><button class="btn" data-a="icsout">Export .ics</button>${S.events.length ? '<button class="btn g" data-a="clrcal">Clear events</button>' : ''}</div></div>
+  <div class="card"><b>Your data</b><p class="mute sm">Everything stays on this device. Nothing is sent anywhere unless you set a helper server or background reminders.</p><div class="row"><button class="btn" data-a="export">Download a copy</button><button class="btn" data-a="importjson">Restore from a copy</button></div><input type="file" id="jf" accept="application/json" hidden><div class="row"><button class="btn g d" data-a="wipe">Delete everything</button></div></div>
+  <div class="card"><details><summary><b>Advanced: background reminders</b></summary><p class="mute sm">Optional Supabase project with Web Push. Leave empty to skip. Use only the public (anon) key.</p><label class="f" for="sbu">Supabase URL</label><input type="url" id="sbu" value="${esc(S.cfg.sbUrl)}" placeholder="https://xxxx.supabase.co"><label class="f" for="sbk">Public anon key</label><input type="text" id="sbk" value="${esc(S.cfg.sbKey)}"><label class="f" for="vp">VAPID public key</label><input type="text" id="vp" value="${esc(S.cfg.vapid)}"><div class="row"><button class="btn" data-a="sbsave">Save</button><button class="btn p" data-a="push">${S.push ? 'Turn on again' : 'Turn on background reminders'}</button></div></details></div>
+  <p class="mute sm" style="text-align:center">Nemu ${VERSION}</p>`;
+}
+function vWidget() {
+  const o = openTasks().slice(0, 6), t = o[0];
+  return `<h1>Nemu</h1>${composer()}${replyCard()}${previewCard()}${t ? `<div class="now"><p class="mute sm">Now</p><b style="font-size:1.3em">${esc(t.t)}</b><p class="sm">${whenLine(t)}</p><div class="row"><button class="btn p" data-a="focus" data-i="${esc(t.id)}">Start</button><button class="btn" data-a="done" data-i="${esc(t.id)}">Done</button></div></div>` : '<p class="mute">Nothing is waiting.</p>'}<h2>Reminders</h2>${o.slice(1).map(x => taskRow(x, { compact: true })).join('') || '<p class="mute">All clear.</p>'}<p style="text-align:center"><a href="./">Open Nemu</a></p>`;
+}
+function nav() {
+  const T = [['today', 'Today'], ['tasks', 'Tasks'], ['plus', '+'], ['plan', 'Plan'], ['you', 'You']], cur = tab === 'well' ? 'you' : tab;
+  $('#nav').innerHTML = T.map(([k, l]) => k === 'plus' ? `<button class="plus" data-a="plus" aria-label="New task">+</button>` : `<button data-a="go" data-i="${k}" ${cur === k ? 'aria-current="page"' : ''}>${l}</button>`).join('');
+}
+function render() {
+  document.documentElement.dataset.theme = S.theme === 'auto' ? '' : S.theme; document.body.classList.toggle('widget', tab === 'widget');
+  const keep = { c: $('#c') && $('#c').selectionStart };
+  $('#view').innerHTML = { today: vToday, tasks: vTasks, plan: vPlan, well: vWell, you: vYou, widget: vWidget }[tab](); nav();
+  const ta = $('#c'); if (ta) { ta.style.height = 'auto'; ta.style.height = Math.min(160, ta.scrollHeight) + 'px'; }
+}
+
+/* ---------- sheets: edit task / event / new event / new countdown ---------- */
+function openSheet(html) { $('#sheet').innerHTML = `<div>${html}</div>`; $('#sheet').classList.add('on'); const i = $('#sheet input[type=text]'); if (i && !ED.isNew) i.blur(); }
+function editSheet() {
+  const f = ED.f, k = f.kind;
+  openSheet(`<h1>${ED.isNew ? 'New ' + k : 'Edit ' + k}</h1>${formHTML('e', f, { kindPick: false })}<div class="row"><button class="btn p" data-a="esave">Save</button>${!ED.isNew && k === 'task' ? `<button class="btn" data-a="focus" data-i="${esc(ED.id)}">Start</button>` : ''}${!ED.isNew ? `<button class="btn d" data-a="edel">Delete</button>` : ''}<button class="btn g" data-a="sx">Cancel</button></div>`);
+}
+
+/* ---------- actions ---------- */
+const A = {
+  go(i) { tab = i; R = null; P = null; render(); window.scrollTo(0, 0); },
+  plus() { tab = 'today'; render(); $('#c').focus(); },
+  energy(i) { S.energy = i; save(); render(); },
+  send() { ask(); }, mic() { voice(); },
+  create() {
+    if (!P) return; const dups = P.forms.map(dupOf).filter(Boolean);
+    if (dups.length && !P.dupOk) { P.dupOk = true; render(); return; }
+    const r = commit(P.forms); if (r.error) return toast(r.error);
+    const n = r.n, kinds = P.forms.map(f => f.kind); P = null; draft = ''; save(); render(); toast(n > 1 ? 'Saved ' + n + ' items' : kinds[0] === 'event' ? 'Event saved' : kinds[0] === 'countdown' ? 'Countdown saved' : 'Saved', true);
+  },
+  mode() { P.mode = P.mode === 'split' ? 'one' : 'split'; P.dupOk = false; P.forms = (P.mode === 'split' ? P.res.split : P.res.items).map(toForm); render(); },
+  cancel() { P = null; render(); }, rx() { R = null; render(); },
+  kind(i, el) { const { o } = resolve(el.dataset.p); if (!o) return; const old = o.kind; if (old === i) return; o.kind = i; if (i === 'event' && !o.time) { o.end = ''; } o.repKey = i === 'countdown' ? '' : o.repKey; render(); },
+  pri(i, el) { const { o } = resolve(el.dataset.p); o.pri = i; if (el.dataset.p === 'e') editSheet(); else render(); },
+  nodate(i, el) { const { o } = resolve(el.dataset.p); o.date = ''; o.time = ''; if (el.dataset.p === 'e') editSheet(); else render(); },
+  subadd(i, el) { const { o } = resolve(el.dataset.p); o.subs.push({ id: uid(), t: '', done: false }); if (el.dataset.p === 'e') editSheet(); else render(); },
+  subdel(i, el) { const { o } = resolve(el.dataset.p); o.subs.splice(+i, 1); if (el.dataset.p === 'e') editSheet(); else render(); },
+  done(i) { finish(i); save(); render(); const t = find(i); toast('Done. Nice.' + (t && t.rec ? ' Next one is set.' : ''), true); if (F && F.id === i) fclose(); },
+  undone(i) { const t = find(i); if (t) { t.done = false; t.doneAt = null; save(); render(); } },
+  del(i) { const t = find(i); if (t) { snap(); t.deleted = true; t.done = true; closeBanner(i); } save(); render(); toast('Deleted', true); },
+  clear() { snap(); S.tasks = S.tasks.filter(t => !t.done); save(); render(); toast('Cleared', true); },
+  small(i) { const t = find(i); t.small = true; save(); render(); },
+  later(i) { const t = find(i); snap(); t.d = addDays(dayStart(Date.now()), 1); t.tm = false; t.nk = null; save(); render(); toast('Moved to tomorrow', true); },
+  snooze(i) { const t = find(i); if (t) { t.sn = Date.now() + 6e5; t.nk = null; save(); } closeBanner(i); toast('Reminding you in 10 minutes'); },
+  bx(i) { closeBanner(i); }, showover() { filt = 'over'; tab = 'tasks'; $('#banner').innerHTML = ''; render(); },
+  undo() { if (!UNDO) return; try { const o = JSON.parse(UNDO); S.tasks = o.tasks; S.events = o.events; S.counts = o.counts; UNDO = null; save(); render(); toast('Undone'); } catch (e) {} },
+  open(i) { const t = find(i); if (!t) return; ED = { id: i, f: toForm(Object.assign({ kind: 'task' }, t)) }; ED.f.subs = t.subs.map(s => Object.assign({}, s)); editSheet(); },
+  evedit(i) { const v = S.events.find(x => x.id === i); if (!v) return; ED = { id: i, f: toForm(Object.assign({ kind: 'event' }, v)) }; editSheet(); },
+  newev() { const c = calData(); ED = { isNew: true, f: toForm({ kind: 'event', t: '', s: fromKey(c.sel, '09:00'), e: fromKey(c.sel, '10:00'), tm: false }) }; ED.f.time = ''; ED.f.end = ''; editSheet(); },
+  newcd() { const c = calData(); ED = { isNew: true, f: toForm({ kind: 'countdown', t: '', at: fromKey(c.sel) }) }; editSheet(); },
+  esave() {
+    const f = ED.f, r = fromForm(f); if (r.error) return toast(r.error); snap();
+    if (ED.isNew) { if (r.kind === 'event') S.events.push(cleanEvent(Object.assign({ id: uid(), src: 'user' }, r.v))); else S.counts.push(cleanCount(Object.assign({ id: uid(), pin: S.counts.length < 2 }, r.v))); }
+    else if (r.kind === 'task') { const t = find(ED.id); Object.assign(t, r.v, { nk: t.d === r.v.d ? t.nk : null, sn: null }); }
+    else { const v = S.events.find(x => x.id === ED.id); Object.assign(v, r.v, { nk: null }); }
+    sheetClose(); save(); render(); toast('Saved', true);
+  },
+  edel() { snap(); if (ED.f.kind === 'task') { const t = find(ED.id); t.deleted = true; t.done = true; } else S.events = S.events.filter(x => x.id !== ED.id); sheetClose(); save(); render(); toast('Deleted', true); },
+  sx: sheetClose,
+  focus(i, el) { const t = find(i); if (!t) return; sheetClose(); closeBanner(i); F = { id: i, len: 120, left: 120, run: false, end: 0 }; fshow(); },
+  flen(i) { F.len = +i * 60; F.left = F.len; F.run = false; clearInterval(fiv); fshow(); },
+  fgo() { if (F.run) { F.left = Math.max(0, Math.ceil((F.end - Date.now()) / 1000)); F.run = false; clearInterval(fiv); } else { F.end = Date.now() + F.left * 1000; F.run = true; clearInterval(fiv); fiv = setInterval(ftick, 500); } fshow(); },
+  fdone() { const id = F.id; fclose(); A.done(id); }, fx: fclose,
+  filt(i) { filt = i; render(); }, pfilt(i) { pfilt = i; render(); },
+  day(i) { const c = calData(); c.sel = i; const d = fromKey(i); c.y = new Date(d).getFullYear(); c.m = new Date(d).getMonth(); render(); },
+  mprev() { const c = calData(); c.m--; if (c.m < 0) { c.m = 11; c.y--; } render(); }, mnext() { const c = calData(); c.m++; if (c.m > 11) { c.m = 0; c.y++; } render(); },
+  mtoday() { CAL = null; render(); },
+  cdpin(i) { const c = S.counts.find(x => x.id === i); c.pin = !c.pin; save(); render(); }, cddel(i) { snap(); S.counts = S.counts.filter(x => x.id !== i); save(); render(); toast('Deleted', true); },
+  water(i) { S.water = Math.max(0, Math.min(8, S.water + +i)); save(); render(); },
+  meal(i) { S.meals = S.meals.includes(i) ? S.meals.filter(m => m !== i) : [...S.meals, i]; save(); render(); },
+  move(i) { S.move = Math.max(0, S.move + +i); save(); render(); },
+  dish() { const v = clampStr($('#dish').value, 120); if (!v) return; S.tasks.push(cleanTask({ id: uid(), t: v, b: 'Meal plan from Wellbeing' })); save(); tab = 'tasks'; render(); toast('Added to Tasks'); },
+  name() { S.name = clampStr($('#nm').value, 40); save(); render(); toast('Saved'); },
+  theme(i) { S.theme = i; save(); render(); },
+  async notif() {
+    if (!('Notification' in window)) return toast('This browser does not support alerts.');
+    if (Notification.permission === 'default') await Notification.requestPermission();
+    if (Notification.permission !== 'granted') { S.notif = false; save(); render(); return toast('Alerts are blocked. Allow them in your browser settings.'); }
+    S.notif = true; save(); render(); await notify('Nemu', 'Alerts are working.', 'test'); toast('Test sent');
+  },
+  notifoff() { S.notif = false; save(); render(); },
+  async aitest() {
+    if (!S.cfg.ai) return toast('Save the helper address first');
+    try { const r = await fetch(S.cfg.ai, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, S.cfg.sbKey && /supabase\.co/.test(S.cfg.ai) ? { apikey: S.cfg.sbKey, Authorization: 'Bearer ' + S.cfg.sbKey } : {}), body: JSON.stringify({ text: 'call mum tomorrow at 5pm', now: new Date().toISOString(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) }); const v = r.ok ? E.validateAI(await r.json(), {}) : null; toast(v ? 'Helper works: ' + v.t : 'Helper replied, but not in the right shape (' + r.status + ')'); } catch (e) { toast('Could not reach the helper. Nemu will keep using the offline reader.'); }
+  },
+  aisave() { const v = $('#ai').value.trim(); if (v && !/^https:\/\/[^\s]+$/.test(v)) return toast('The address must start with https://'); S.cfg.ai = v; save(); toast(v ? 'Helper saved' : 'Helper removed'); },
+  sbsave() { S.cfg.sbUrl = $('#sbu').value.trim(); S.cfg.sbKey = clampStr($('#sbk').value, 400); S.cfg.vapid = clampStr($('#vp').value, 200); if (S.cfg.sbUrl && !/^https:\/\//.test(S.cfg.sbUrl)) { S.cfg.sbUrl = ''; return toast('The URL must start with https://'); } save(); toast('Saved'); },
+  push: enablePush, clrcal() { snap(); S.events = []; save(); render(); toast('Events cleared', true); }, icsout: exportIcs,
+  export() { download('nemu-data-' + today() + '.json', JSON.stringify(S, null, 1)); },
+  importjson() { $('#jf').click(); },
+  wipe() { openSheet(`<h1>Delete everything?</h1><p class="mute">All tasks, events, countdowns and settings on this device will be removed. Download a copy first if you might want them back.</p><div class="row"><button class="btn d" data-a="wipe2">Delete everything</button><button class="btn g" data-a="sx">Cancel</button></div>`); ED = { isNew: true, f: {} }; },
+  wipe2() { const keep = { cfg: S.cfg }; S = DEFAULTS(); S.migrated = ['v3', 'v2', 'v10']; S.cfg = keep.cfg; ED = null; sheetClose(); save(); render(); toast('Everything deleted'); }
+};
+
+/* ---------- events ---------- */
+document.addEventListener('click', e => {
+  if (e.target.id === 'sheet') { if (F) fclose(); else sheetClose(); return; }
+  const b = e.target.closest('[data-a]'); if (b && A[b.dataset.a]) { e.preventDefault(); A[b.dataset.a](b.dataset.i, b); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('#sheet').classList.contains('on')) { F ? fclose() : sheetClose(); return; }
+  if (e.target.id === 'c' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); }
+  if (e.key === 'Enter' && e.target.matches('.body[data-a]')) A.open(e.target.dataset.i);
+});
+function setField(el) {
+  const path = el.dataset.f; if (!path) return; const [root, ...rest] = path.split('.'); const { o } = resolve(root); if (!o) return;
+  let tgt = o; for (let i = 0; i < rest.length - 1; i++) tgt = tgt[rest[i]]; const key = rest[rest.length - 1];
+  tgt[key] = el.type === 'checkbox' ? el.checked : el.value;
+  if (key === 'repKey') o.rec = o.repKey === 'custom' ? o.rec : null;
+  if (el.type === 'checkbox') el.closest('.sub').classList.toggle('done', el.checked);
+}
+document.addEventListener('input', e => {
+  if (e.target.id === 'c') { draft = e.target.value; e.target.style.height = 'auto'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; }
+  else if (e.target.id === 'sq') { const v = e.target.value, pos = e.target.selectionStart; render(); const s = $('#sq'); s.value = v; s.focus(); s.setSelectionRange(pos, pos); }
+  else setField(e.target);
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'ics' && t.files[0]) importIcs(t.files[0]);
+  else if (t.id === 'rt') { S.remTime = t.value || '09:00'; save(); }
+  else if (t.id === 'vl') { S.voiceLang = t.value; save(); }
+  else if (t.id === 'jf' && t.files[0]) t.files[0].text().then(txt => { try { const o = sanitize(JSON.parse(txt)); if (!o.tasks.length && !o.events.length && !o.counts.length && !Object.keys(JSON.parse(txt)).length) throw 0; S = o; S.migrated = ['v3', 'v2', 'v10']; save(); render(); toast('Restored ' + (o.tasks.length + o.events.length + o.counts.length) + ' items'); } catch (x) { toast('That file is not a Nemu backup.'); } });
+  else setField(t);
+});
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'notification-click' && e.data.id && find(e.data.id)) A.open(e.data.id); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (S.day !== today()) { Object.assign(S, { day: today(), water: 0, meals: [], move: 0 }); save(); } tick(); softRender(); } });
+
+/* ---------- boot ---------- */
+load();
+(function boot() {
+  const q = new URLSearchParams(location.search);
+  const incoming = q.get('add') || q.get('q') || [q.get('title'), q.get('text'), q.get('url')].filter(Boolean).join(' ').trim();
+  const view = q.get('view'); if (view === 'widget') tab = 'widget'; else if (['today', 'tasks', 'plan', 'well', 'you'].includes(view)) tab = view;
+  if (incoming) { draft = incoming.slice(0, 2000); if (tab !== 'widget') tab = 'today'; }
+  const taskId = q.get('task');
+  if (location.search) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {} }
+  render();
+  if (incoming) ask();
+  if (taskId && find(taskId)) A.open(taskId);
+  if (q.get('voice') === '1') setTimeout(() => { if (window.SpeechRecognition || window.webkitSpeechRecognition) { toast('Tap the microphone and speak'); const m = $('.mic'); if (m) m.focus(); } else toast('Voice typing is not supported here. Use your keyboard microphone.'); }, 400);
+  tick(); setInterval(tick, 15000);
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 })();

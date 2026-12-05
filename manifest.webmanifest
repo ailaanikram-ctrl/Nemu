@@ -2,9 +2,24 @@
   "name": "Nemu",
   "short_name": "Nemu",
   "description": "Tell it once. Start when it matters.",
-  "start_url": "./",
+  "id": "./",
+  "start_url": "./?source=pwa",
   "scope": "./",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#F7F8FC",
-  "theme_color": "#5B5CE2"
+  "theme_color": "#5B5CE2",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Add by voice", "short_name": "Voice", "url": "./?voice=1", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "Reminders", "short_name": "Reminders", "url": "./?view=widget", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "What's next", "short_name": "Next", "url": "./?view=today", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
+  ],
+  "share_target": { "action": "./", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } },
+  "categories": ["productivity", "lifestyle"]
 }
