@@ -34,9 +34,9 @@ const fmtDate = (d, lang) => {
   return new Date(d + 'T00:00:00').toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
 };
 
-const whenOf = (t) => {
+const whenOf = (task) => {
   const lang = getCurrentLanguage();
-  return t.dueAt ? fmt(t.dueAt, lang) : t.dueDate ? fmtDate(t.dueDate, lang) : t('task_no_date');
+  return task.dueAt ? fmt(task.dueAt, lang) : task.dueDate ? fmtDate(task.dueDate, lang) : t('task_no_date');
 };
 
 const RANK = { Critical: 0, High: 1, Medium: 2, Low: 3 };
@@ -715,48 +715,102 @@ function refreshUI() {
 }
 
 function updateStaticText() {
-  // Update all static text elements
-  $('#pageTitle').textContent = t(VIEWS[view].title);
+  // Update page title
+  const title = $('#pageTitle');
+  if (title) title.textContent = t(VIEWS[view].title);
 
-  // Capture view
-  $('#capture h1').innerHTML = `${t('capture_title')}<br><span class="accent">${t('capture_subtitle')}</span>`;
-  $('#capture .hero p').textContent = t('capture_desc');
-  $('#capture label[for="input"] b').textContent = t('capture_label');
-  $('#input').placeholder = t('capture_placeholder');
-  $('#clear').textContent = t('capture_clear');
-  $('#understand').textContent = t('capture_understand');
+  // Capture view - use safer selectors
+  const captureSection = $('#capture');
+  if (captureSection) {
+    const h1 = captureSection.querySelector('h1');
+    if (h1) h1.innerHTML = `${t('capture_title')}<br><span class="accent">${t('capture_subtitle')}</span>`;
 
+    const heroP = captureSection.querySelector('.hero p');
+    if (heroP) heroP.textContent = t('capture_desc');
+
+    const labelB = captureSection.querySelector('label[for="input"] b');
+    if (labelB) labelB.textContent = t('capture_label');
+  }
+
+  const input = $('#input');
+  if (input) input.placeholder = t('capture_placeholder');
+
+  const clearBtn = $('#clear');
+  if (clearBtn) clearBtn.textContent = t('capture_clear');
+
+  const understandBtn = $('#understand');
+  if (understandBtn) understandBtn.textContent = t('capture_understand');
+
+  // Sample buttons
   $$('[data-sample]').forEach((btn) => {
-    const sample = btn.dataset.sample;
-    btn.textContent = t(`sample_${sample}`);
+    btn.textContent = t(`sample_${btn.dataset.sample}`);
   });
 
   // Today view
-  if ($('#today h1')) $('#today h1').textContent = t('today_title');
-  if ($('#today .hero p')) $('#today .hero p').textContent = t('today_subtitle');
+  const todaySection = $('#today');
+  if (todaySection) {
+    const h1 = todaySection.querySelector('h1');
+    if (h1) h1.textContent = t('today_title');
+
+    const heroP = todaySection.querySelector('.hero p');
+    if (heroP) heroP.textContent = t('today_subtitle');
+  }
 
   // Tasks view
-  if ($('#tasks h1')) $('#tasks h1').textContent = t('tasks_title');
-  if ($('#search')) {
-    $('#search').previousElementSibling.textContent = t('tasks_search');
-    $('#search').placeholder = t('tasks_search_placeholder');
+  const tasksSection = $('#tasks');
+  if (tasksSection) {
+    const h1 = tasksSection.querySelector('h1');
+    if (h1) h1.textContent = t('tasks_title');
   }
-  if ($('#filter')) {
-    $('#filter').previousElementSibling.textContent = t('tasks_filter');
-    const opts = $('#filter').options;
-    opts[0].textContent = t('tasks_filter_open');
-    opts[1].textContent = t('tasks_filter_done');
-    opts[2].textContent = t('tasks_filter_all');
+
+  const searchInput = $('#search');
+  if (searchInput) {
+    const label = searchInput.closest('label');
+    if (label) {
+      const textNode = Array.from(label.childNodes).find(n => n.nodeType === 3);
+      if (textNode) textNode.textContent = t('tasks_search');
+    }
+    searchInput.placeholder = t('tasks_search_placeholder');
+  }
+
+  const filterSelect = $('#filter');
+  if (filterSelect) {
+    const label = filterSelect.closest('label');
+    if (label) {
+      const textNode = Array.from(label.childNodes).find(n => n.nodeType === 3);
+      if (textNode) textNode.textContent = t('tasks_filter');
+    }
+    const opts = filterSelect.options;
+    if (opts[0]) opts[0].textContent = t('tasks_filter_open');
+    if (opts[1]) opts[1].textContent = t('tasks_filter_done');
+    if (opts[2]) opts[2].textContent = t('tasks_filter_all');
+  }
+
+  // Countdown view
+  const countdownSection = $('#countdown');
+  if (countdownSection) {
+    const h1 = countdownSection.querySelector('h1');
+    if (h1) h1.textContent = t('countdown_title');
+
+    const heroP = countdownSection.querySelector('.hero p');
+    if (heroP) heroP.textContent = t('countdown_subtitle');
+  }
+
+  // Settings view
+  const settingsSection = $('#settings');
+  if (settingsSection) {
+    const h1 = settingsSection.querySelector('h1');
+    if (h1) h1.textContent = t('settings_title');
   }
 
   // Nav buttons
   $$('[data-view]').forEach((btn) => {
-    const v = btn.dataset.view;
-    btn.textContent = t(`nav_${v}`);
+    btn.textContent = t(`nav_${btn.dataset.view}`);
   });
 
   // Status pill
-  $('.pill.ok').textContent = t('status_offline_ready');
+  const pill = document.querySelector('.pill.ok');
+  if (pill) pill.textContent = t('status_offline_ready');
 }
 
 /* ---------- init ---------- */

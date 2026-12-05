@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nemu Debug</title>
+<link rel="stylesheet" href="./styles.css">
+<style>
+  #debug {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: #000;
+    color: #0f0;
+    padding: 10px;
+    font-family: monospace;
+    font-size: 11px;
+    max-height: 200px;
+    overflow: auto;
+    z-index: 9999;
+    border-top: 2px solid #0f0;
+  }
+</style>
+</head>
+<body>
+<div id="debug"></div>
+<script type="module">
+import { t, setLanguage, getCurrentLanguage } from './i18n.js';
+
+const log = (msg) => {
+  const el = document.getElementById('debug');
+  el.innerHTML += msg + '<br>';
+  console.log(msg);
+};
+
+log('=== NEMU DEBUG ===');
+log('1. i18n loaded');
+
+try {
+  const lang = getCurrentLanguage();
+  log(`2. Current language: ${lang}`);
+  
+  const testKey = t('capture_title');
+  log(`3. t('capture_title'): ${testKey}`);
+  
+  const testKey2 = t('nav_capture');
+  log(`4. t('nav_capture'): ${testKey2}`);
+  
+  log('5. Switching to English...');
+  setLanguage('en');
+  
+  const testKey3 = t('capture_title');
+  log(`6. t('capture_title') in EN: ${testKey3}`);
+  
+  log('7. All translations working! ✓');
+  
+  // Test store
+  import('./store.js').then(({ store }) => {
+    log(`8. Store loaded, tasks: ${store.tasks.length}`);
+    log(`9. Store countdowns: ${store.countdowns.length}`);
+    log(`10. Store settings.language: ${store.settings.language}`);
+  });
+  
+} catch (err) {
+  log(`ERROR: ${err.message}`);
+  log(`Stack: ${err.stack}`);
+}
+</script>
+</body>
+</html>
