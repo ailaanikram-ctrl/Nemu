@@ -10,6 +10,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 let view = 'capture';
 let preview = null;
 let editingCountdown = null;
+let countdownFormOpen = false;
 
 /* ---------- utilities ---------- */
 
@@ -404,10 +405,10 @@ function renderCountdowns() {
     return daysA - daysB;
   });
 
-  let html = '';
+  let html = countdownFormOpen ? countdownFormHTML(editingCountdown) : '';
 
   if (countdowns.length) {
-    html = countdowns.map((cd) => {
+    html += countdowns.map((cd) => {
       const days = daysBetween(new Date(), cd.date);
       const isToday = days === 0;
       const isOverdue = days < 0;
@@ -453,31 +454,46 @@ function renderCountdowns() {
         </div>
       </div>`;
     }).join('');
-  } else {
-    html = `<div class="empty-state">
+  } else if (!countdownFormOpen) {
+    html += `<div class="empty-state">
       <div class="empty-state-icon">📅</div>
       <h3>${t('countdown_empty')}</h3>
     </div>`;
   }
 
-  html += `<button class="btn primary" id="addCountdown" style="margin-top: var(--space-lg);">+ ${t('countdown_add')}</button>`;
+  if (!countdownFormOpen) {
+    html += `<button class="btn primary" id="addCountdown" style="margin-top: var(--space-lg);">+ ${t('countdown_add')}</button>`;
+  }
 
   $('#countdownList').innerHTML = html;
   bindCountdownEvents();
 }
 
 function bindCountdownEvents() {
-  $('#addCountdown')?.addEventListener('click', () => {
+  const addBtn = $('#addCountdown');
+  if (addBtn) addBtn.onclick = () => {
     editingCountdown = null;
-    showCountdownForm();
-  });
+    countdownFormOpen = true;
+    renderCountdowns();
+  };
+
+  const saveBtn = $('#saveCdForm');
+  if (saveBtn) saveBtn.onclick = saveCountdownForm;
+
+  const cancelBtn = $('#cancelCdForm');
+  if (cancelBtn) cancelBtn.onclick = () => {
+    countdownFormOpen = false;
+    editingCountdown = null;
+    renderCountdowns();
+  };
 
   $$('[data-edit-cd]').forEach((btn) => {
     btn.onclick = () => {
       const cd = store.countdowns.find((c) => c.id === btn.dataset.editCd);
       if (cd) {
         editingCountdown = cd;
-        showCountdownForm(cd);
+        countdownFormOpen = true;
+        renderCountdowns();
       }
     };
   });
@@ -492,18 +508,20 @@ function bindCountdownEvents() {
   });
 }
 
-function showCountdownForm(cd = null) {
+/** Borang countdown ialah bahagian hasil render, bukan elemen tampalan.
+    Ini penting: menyimpan countdown mencetuskan render semula, jadi borang
+    yang ditampal di luar render akan hilang di bawah kaki pengendali sendiri. */
+function countdownFormHTML(cd = null) {
   const categories = ['birthday', 'anniversary', 'deadline', 'holiday', 'event', 'other'];
-  const colors = Object.keys(COUNTDOWN_COLORS);
 
-  const form = `<div class="card">
+  return `<div class="card" id="cdForm">
     <h3>${cd ? t('countdown_edit') : t('countdown_add')}</h3>
     <div class="fields">
       <label>${t('countdown_title_label')}
-        <input type="text" id="cdTitle" value="${cd ? esc(cd.title) : ''}" placeholder="${t('countdown_title_placeholder')}" required>
+        <input type="text" id="cdTitle" value="${cd ? esc(cd.title) : ''}" placeholder="${esc(t('countdown_title_placeholder'))}">
       </label>
       <label>${t('countdown_date_label')}
-        <input type="date" id="cdDate" value="${cd ? cd.date : ''}" required>
+        <input type="date" id="cdDate" value="${cd ? esc(cd.date) : ''}">
       </label>
     </div>
     <label>${t('countdown_category_label')}
@@ -511,8 +529,8 @@ function showCountdownForm(cd = null) {
         ${categories.map((cat) => `<option value="${cat}" ${cd && cd.category === cat ? 'selected' : ''}>${t(`countdown_category_${cat}`)}</option>`).join('')}
       </select>
     </label>
-    <label>
-      <input type="checkbox" id="cdRepeat" ${cd && cd.repeat ? 'checked' : ''} style="width: auto; margin-right: 8px;">
+    <label class="inline">
+      <input type="checkbox" id="cdRepeat" ${cd && cd.repeat ? 'checked' : ''}>
       ${t('countdown_repeat_label')}
     </label>
     <div class="actions">
@@ -520,37 +538,31 @@ function showCountdownForm(cd = null) {
       <button class="btn primary" id="saveCdForm">${t('countdown_save')}</button>
     </div>
   </div>`;
+}
 
-  $('#countdownList').insertAdjacentHTML('afterbegin', form);
+function saveCountdownForm() {
+  const title = $('#cdTitle').value.trim();
+  const date = $('#cdDate').value;
+  const category = $('#cdCategory').value;
+  const repeat = $('#cdRepeat').checked;
 
-  $('#cancelCdForm').onclick = () => {
-    $('#countdownList').querySelector('.card').remove();
-    editingCountdown = null;
-  };
+  if (!title || !date) {
+    toast(getCurrentLanguage() === 'ms' ? 'Sila isi tajuk dan tarikh.' : 'Please fill in title and date.');
+    return;
+  }
 
-  $('#saveCdForm').onclick = () => {
-    const title = $('#cdTitle').value.trim();
-    const date = $('#cdDate').value;
-    const category = $('#cdCategory').value;
-    const repeat = $('#cdRepeat').checked;
+  const data = { title, date, category, repeat };
+  const wasEditing = editingCountdown;
 
-    if (!title || !date) {
-      toast(getCurrentLanguage() === 'ms' ? 'Sila isi tajuk dan tarikh.' : 'Please fill in title and date.');
-      return;
-    }
+  // Tutup borang dahulu, supaya render yang dicetuskan oleh simpanan betul.
+  countdownFormOpen = false;
+  editingCountdown = null;
 
-    const data = { title, date, category, repeat };
+  if (wasEditing) store.updateCountdown(wasEditing.id, data);
+  else store.addCountdown(data);
 
-    if (editingCountdown) {
-      store.updateCountdown(editingCountdown.id, data);
-    } else {
-      store.addCountdown(data);
-    }
-
-    $('#countdownList').querySelector('.card').remove();
-    editingCountdown = null;
-    toast(t('toast_saved'));
-  };
+  renderCountdowns();
+  toast(t('toast_saved'));
 }
 
 /* ---------- settings ---------- */
@@ -871,18 +883,74 @@ function init() {
     if (view === 'countdown') renderCountdowns();
   });
 
-  // Service worker
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-
   // Initial view
   switchView('capture');
+
+  // Service worker terakhir, dan terasing: ia tidak boleh menghalang aplikasi
+  // daripada berjalan. Versi lama Nemu menggunakan strategi cache-dahulu, yang
+  // menyebabkan pengguna terperangkap dengan fail lama selepas kemas kini.
+  registerServiceWorker();
 }
 
-// Start
+function registerServiceWorker() {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+
+    navigator.serviceWorker.register('./sw.js')
+      .then((reg) => {
+        if (!reg) return;
+        reg.update?.().catch(() => {});
+        reg.waiting?.postMessage?.('skipWaiting');
+        reg.addEventListener?.('updatefound', () => {
+          const fresh = reg.installing;
+          fresh?.addEventListener?.('statechange', () => {
+            if (fresh.state === 'installed' && navigator.serviceWorker.controller) {
+              fresh.postMessage?.('skipWaiting');
+            }
+          });
+        });
+      })
+      .catch(() => {});
+
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener?.('controllerchange', () => {
+      if (reloaded) return;
+      reloaded = true;
+      location.reload();
+    });
+  } catch { /* luar talian atau disekat: aplikasi tetap berjalan */ }
+}
+
+/** Tunjukkan ralat di halaman, bukan skrin kosong.
+    Pengguna telefon tidak boleh membuka konsol pembangun. */
+function showFatal(error) {
+  const message = String(error?.message || error);
+  const box = document.createElement('div');
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'margin:24px;padding:20px;border:1px solid #ef4444;border-radius:16px;background:#fee2e2;color:#991b1b;font:14px/1.6 system-ui,sans-serif';
+  const title = document.createElement('b');
+  title.textContent = 'Nemu gagal dimulakan';
+  const detail = document.createElement('p');
+  detail.style.cssText = 'margin:8px 0 0;font-family:ui-monospace,monospace;font-size:12px';
+  detail.textContent = message;
+  const hint = document.createElement('p');
+  hint.style.cssText = 'margin:12px 0 0';
+  hint.textContent = 'Cuba muat semula dengan Ctrl+Shift+R. Jika berterusan, laporkan mesej di atas.';
+  box.append(title, detail, hint);
+  document.body.prepend(box);
+}
+
+function start() {
+  try {
+    init();
+  } catch (error) {
+    showFatal(error);
+    throw error;
+  }
+}
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
+  document.addEventListener('DOMContentLoaded', start);
 } else {
-  init();
+  start();
 }
