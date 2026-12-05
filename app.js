@@ -3,7 +3,7 @@
    One engine (engine.js), one storage key (nemu-v4), legacy data migrated once.
    AI proposes, Nemu validates, you confirm, Nemu stores. */
 const E = window.NemuEngine;
-const K = 'nemu-v4', VERSION = '4.0.0';
+const K = 'nemu-v4', VERSION = '4.0.2';
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -286,6 +286,7 @@ async function ask() {
   if (r.type === 'do') { draft = ''; return doVerb(r.verb, r.target); }
   draft = '';
   if (r.type === 'help') return reply((r.greeting ? 'Hi. ' : '') + `I only handle Nemu things. Try:<ul><li>“Call mum tomorrow at 5pm”</li><li>“Esok jam 9 semak stok dan hantar laporan”</li><li>“Meeting with Ali Friday 2pm to 3pm at Menara KL”</li><li>“Countdown to Hari Raya on 10 March 2027”</li><li>“What's next?”, “Show overdue”, “Done call mum”</li></ul>`);
+  if (r.type === 'needs-title') return reply('What is it for? Say what to do, then when. For example: “Call mum tomorrow at 5pm”.');
   if (r.type === 'refuse') return reply(`I only help with your tasks, events, countdowns and reminders, so I can't answer that. Say what you need to remember, for example “Pay bills Friday 5pm”.`);
   render();
 }

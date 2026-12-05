@@ -1,5 +1,5 @@
 /* Nemu service worker. Cache name is versioned: bump V on every release so old files are dropped. */
-const V = 'nemu-v4.0.0';
+const V = 'nemu-v4.0.2';
 const ASSETS = ['./', './index.html', './style.css', './engine.js', './app.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {

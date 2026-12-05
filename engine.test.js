@@ -25,3 +25,14 @@ test('nextDue: multi-time day, weekly, monthly clamp',()=>{
   t={d:new Date(2026,11,4,7).getTime(),tm:true,rec:{u:'week',n:1,wd:[1,4]}};assert.equal(new Date(E.nextDue(t,new Date(2026,11,4,8))).getDay(),1)});
 test('assistant router',()=>{assert.equal(E.route("What's next?").type,'query');assert.equal(E.route('done call mum').verb,'done');assert.equal(E.route('who is the prime minister').type,'refuse');assert.equal(E.route('write me a poem about rain').type,'refuse');assert.equal(E.route('write report tomorrow 5pm').type,'add');assert.equal(E.route('hi').type,'help')});
 test('AI output is validated',()=>{assert.equal(E.validateAI({task:123},{}),null);const v=E.validateAI({task:'<b>X</b>',due:'nonsense',taskLink:'javascript:alert(1)',priority:'evil'},{t:'a',l:null});assert.equal(v.t,'X');assert.equal(v.l,null);assert.notEqual(v.pri,'evil')});
+
+test('real-world: dangling preposition, shorthand, part of day',()=>{
+  assert.equal(first('Boss minta hantar slide sebelum Jumaat, jangan lupa tambah nombor jualan').t,'Boss minta hantar slide, jangan lupa tambah nombor jualan');
+  const t=first('pls remind me 2 call bank on mon morning');assert.equal(t.t,'Call bank');assert.equal(new Date(t.d).getDay(),1);assert.equal(t.tm,false)});
+test('real-world: Malay school days = weekdays, location with number',()=>{
+  const t=first('ambil anak sekolah pukul 1.30 petang setiap hari persekolahan');assert.equal(t.t,'Ambil anak sekolah');assert.deepEqual(t.rec.wd,[1,2,3,4,5]);assert.equal(new Date(t.d).getDay(),1);assert.equal(hm(t.d),'13:30');
+  assert.equal(first('Mesyuarat dgn Encik Razak Selasa depan jam 10 pagi di Bilik Mesyuarat 2').loc,'Bilik Mesyuarat 2')});
+test('real-world: booking a flight is a task, not an event',()=>{assert.equal(first('Book flight KL-Penang 20/12 and hotel').kind,'task');assert.equal(first('Flight to Penang 20/12 at 8am').kind,'event')});
+test('real-world: bare date or time asks for a subject',()=>{assert.equal(I('tomorrow').ok,false);assert.equal(E.route('5pm').type,'needs-title')});
+test('real-world: relative offsets and weekday repeat start',()=>{assert.equal(new Date(first('dentist 2 weeks from now').d).getDate(),19);const t=first('wake up 6am every weekday');assert.equal(new Date(t.d).getDay(),1);assert.equal(t.t,'Wake up')});
+test('real-world: "Reminder:" prefix and month-day rent',()=>{assert.equal(first('Reminder: team lunch 12.30 pm friday').t,'Team lunch');const t=first('bayar sewa rumah RM1200 pada 1hb setiap bulan');assert.equal(t.rec.dom,1)});

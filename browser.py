@@ -4,7 +4,7 @@ os.chdir('/home/claude/nemu-app')
 H=functools.partial(http.server.SimpleHTTPRequestHandler,directory='.')
 class Q(H.func):
     def log_message(self,*a):pass
-srv=socketserver.TCPServer(('127.0.0.1',8791),functools.partial(Q,directory='.'));threading.Thread(target=srv.serve_forever,daemon=True).start()
+srv=socketserver.TCPServer(('127.0.0.1',8802),functools.partial(Q,directory='.'));threading.Thread(target=srv.serve_forever,daemon=True).start()
 errs=[];res=[]
 def ok(n,c,extra=''):
     res.append((n,bool(c)));print(('PASS ' if c else 'FAIL ')+n,extra if not c else '')
@@ -12,7 +12,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(); ctx=b.new_context(viewport={'width':390,'height':800},permissions=['notifications']); pg=ctx.new_page()
     pg.on('pageerror',lambda e:errs.append(str(e))); pg.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
     # legacy data to migrate
-    pg.goto('http://127.0.0.1:8791/index.html')
+    pg.goto('http://127.0.0.1:8802/index.html')
     pg.evaluate("""()=>{localStorage.clear();localStorage.setItem('nemu-v3',JSON.stringify({tasks:[{id:1,t:'Old v3 task',d:null,tm:false,rec:7,done:false}],events:[],name:'Aina'}));localStorage.setItem('nemu_tasks_v2',JSON.stringify([{id:'a',task:'Old v2 task',taskBrief:'x'}]));localStorage.setItem('nemu-v10-outcomes',JSON.stringify([{id:'z',title:'Old v10 plan',priority:'High',repeat:'Daily',subtasks:[{title:'step1',status:'open'}]}]))}""")
     pg.reload(); pg.wait_for_selector('#c')
     st=pg.evaluate("JSON.parse(localStorage.getItem('nemu-v4'))")
@@ -68,10 +68,10 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_selector('#c'); pg.wait_for_timeout(300)
     ok('overdue-while-closed gives one summary banner',pg.is_visible('#banner >> text=passed while Nemu was closed'))
     # url intake + widget
-    pg.goto('http://127.0.0.1:8791/index.html?add=Pay%20rent%20Friday%205pm'); pg.wait_for_selector('[data-a=create]'); ok('?add= opens a preview, does not auto-save',pg.input_value('#p0_t')=='Pay rent' and not pg.evaluate("JSON.parse(localStorage.getItem('nemu-v4')).tasks.some(t=>t.t=='Pay rent')"))
-    pg.goto('http://127.0.0.1:8791/index.html?view=widget'); pg.wait_for_selector('.now'); ok('widget view',pg.evaluate("document.body.classList.contains('widget')"))
+    pg.goto('http://127.0.0.1:8802/index.html?add=Pay%20rent%20Friday%205pm'); pg.wait_for_selector('[data-a=create]'); ok('?add= opens a preview, does not auto-save',pg.input_value('#p0_t')=='Pay rent' and not pg.evaluate("JSON.parse(localStorage.getItem('nemu-v4')).tasks.some(t=>t.t=='Pay rent')"))
+    pg.goto('http://127.0.0.1:8802/index.html?view=widget'); pg.wait_for_selector('.now'); ok('widget view',pg.evaluate("document.body.classList.contains('widget')"))
     # backup roundtrip + wipe
-    pg.goto('http://127.0.0.1:8791/index.html'); pg.click('[data-a=go][data-i=you]')
+    pg.goto('http://127.0.0.1:8802/index.html'); pg.click('[data-a=go][data-i=you]')
     ok('You page renders all cards',pg.locator('#view .card').count()>=8)
     # offline
     ctx.set_offline(True); pg.reload(); pg.wait_for_selector('#c'); ok('loads offline',pg.is_visible('#c')); ctx.set_offline(False)

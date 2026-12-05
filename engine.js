@@ -91,7 +91,8 @@
     if ((m = tryRx(/\b(?:the\s+)?day after tomorrow\b|\blusa\b/))) return res(addDays(today, 2), m);
     if ((m = tryRx(/\b(?:tomorrow|tmrw|tmr|esok)\b/))) return res(addDays(today, 1), m);
     if ((m = tryRx(/\b(?:today|tonight|hari ini|malam ini)\b/))) return res(today, m);
-    if ((m = tryRx(/\b(?:in|dalam)\s+(\d{1,3})\s*(minutes?|mins?|minit|hours?|hrs?|jam|days?|hari|weeks?|minggu|months?|bulan)\b/))) {
+    if ((m = tryRx(/\b(?:(?:in|dalam)\s+(\d{1,3})\s*(minutes?|mins?|minit|hours?|hrs?|jam|days?|hari|weeks?|minggu|months?|bulan)\b|(\d{1,3})\s*(minutes?|mins?|minit|hours?|hrs?|days?|hari|weeks?|minggu|months?|bulan)\s+(?:from now|later|lagi))/))) {
+      m[1] = m[1] || m[3]; m[2] = m[2] || m[4];
       const n = +m[1], u = m[2]; const d = new Date(now);
       if (/^(minutes?|mins?|minit)$/.test(u)) { d.setMinutes(d.getMinutes() + n); return res(d, m, { exactTime: true }); }
       if (/^(hours?|hrs?|jam)$/.test(u)) { d.setHours(d.getHours() + n); return res(d, m, { exactTime: true }); }
@@ -129,7 +130,7 @@
     const t = s.toLowerCase(); let m;
     const hit = (rec, rx) => ({ rec, start: rx.index, end: rx.index + rx[0].length });
     const wk = Object.keys(WEEK).sort((a, b) => b.length - a.length).join('|');
-    if ((m = /\b(?:every|each|setiap)\s+(weekdays?|hari bekerja)\b|\bweekdays\b|\bhari bekerja\b/.exec(t))) return hit({ u: 'week', n: 1, wd: [1, 2, 3, 4, 5] }, m);
+    if ((m = /\b(?:every|each|setiap)\s+(?:weekdays?|hari\s+(?:bekerja|kerja|persekolahan|sekolah))\b|\bweekdays\b|\bhari bekerja\b/.exec(t))) return hit({ u: 'week', n: 1, wd: [1, 2, 3, 4, 5] }, m);
     if ((m = new RegExp('\\b(?:every|each|setiap)\\s+((?:(?:' + wk + ')(?:\\s*(?:,|and|dan|&)\\s*)?)+)\\b', 'i').exec(t))) {
       const wd = [...new Set((m[1].match(new RegExp('\\b(' + wk + ')\\b', 'g')) || []).map(w => WEEK[w]))].sort(); return hit({ u: 'week', n: 1, wd }, m);
     }
@@ -157,7 +158,7 @@
   /* ---------- text hygiene ---------- */
   const WAKE = /^\s*(?:hi|hey|hello|ok|okay|hai|helo)[\s,]+(?:nemu|nemo|nemu app)[\s,:.!-]*|^\s*nemu[\s,:]+/i;
   const NOISE_HEAD = /^(?:dear\s+[^,\n]+,\s*|good\s+(?:morning|afternoon|evening)[^,\n]*[,.]\s*|hi\s+(?:team|all|everyone)[,.!]?\s*|please be informed(?: that)?[,:]?\s*|please take note(?: that)?[,:]?\s*|kindly take note(?: that)?[,:]?\s*|moving forward[,:]?\s*|effective\s*[,:]\s*|for your information[,:]?\s*|sila ambil maklum(?: bahawa)?[,:]?\s*|untuk makluman[,:]?\s*|mulai sekarang[,:]?\s*|effective (?:today|immediately|from [^,\n]+)[,:]?\s*)/i;
-  const ASK_HEAD = /^(?:(?:can|could|would) you (?:please )?|(?:please|kindly|tolong|sila|boleh)\s+|i (?:need|have|want) to\s+|i must\s+|don'?t forget to\s+|jangan lupa(?: untuk)?\s+|saya perlu\s+|saya nak\s+|remind me (?:to|about)\s+|ingatkan saya(?: untuk)?\s+|add (?:a )?(?:task|reminder)(?: to| for)?\s+|create (?:a )?(?:task|reminder)(?: to| for)?\s+|new task[:,]?\s*|task[:]\s*|cipta tugasan(?: untuk)?\s+|tambah tugasan(?: untuk)?\s+|set (?:a )?reminder(?: to| for)?\s+)+/i;
+  const ASK_HEAD = /^(?:(?:can|could|would) you (?:please )?|(?:please|pls|plz|kindly|tolong|sila|boleh)\s+|reminder\s*[:,-]\s*|i (?:need|have|want) to\s+|i must\s+|don'?t forget to\s+|jangan lupa(?: untuk)?\s+|saya perlu\s+|saya nak\s+|remind me (?:to|2|about)\s+|ingatkan saya(?: untuk)?\s+|add (?:a )?(?:task|reminder)(?: to| for)?\s+|create (?:a )?(?:task|reminder)(?: to| for)?\s+|new task[:,]?\s*|task[:]\s*|cipta tugasan(?: untuk)?\s+|tambah tugasan(?: untuk)?\s+|set (?:a )?reminder(?: to| for)?\s+)+/i;
   const OBLIG = /^(?:(?:all|every|each|semua)\s+[a-z ]{2,30}?\s+(?:are|is|must|should|need to|perlu|mesti|kena|adalah dikehendaki)\s+(?:required to\s+|expected to\s+|diminta untuk\s+)?|(?:you|we|staff|team|kita|anda)\s+(?:must|should|need to|are required to|perlu|mesti|kena)\s+|(?:[A-Z]{2,5})\s+(?:must|should|to|perlu|mesti)\s+)/i;
   const TAIL_JUNK = /[\s,;:\-]*(?:\b(?:at|by|before|until|till|on|in|pada|sebelum|pukul|jam|di|every|setiap|from|dari|for|untuk|and|dan|then|kemudian|during)\b[\s,;:\-]*)+$/i;
 
@@ -176,6 +177,7 @@
   function tidy(s) {
     s = s.replace(/\s+/g, ' ').replace(/\s+([,.;:!?])/g, '$1').replace(/([,;:])\s*(?=[,;:])/g, '');
     let prev; do { prev = s; s = s.replace(TAIL_JUNK, '').replace(/^[\s,;:.\-]+/, '').replace(/[\s,;:.\-]+$/, ''); } while (s !== prev);
+    s = s.replace(/\b(?:at|by|before|until|till|on|in|pada|sebelum|pukul|jam|di|for|untuk|during)\s*(?=[,;]|$)/gi, '').replace(/\s+([,;])/g, '$1').replace(/^[\s,;:.\-]+|[\s,;:.\-]+$/g, '');
     return s.replace(/\(\s*\)/g, '').trim();
   }
 
@@ -211,7 +213,7 @@
     const dom = rep && rep.rec.u === 'month' ? findDayOfMonth(s) : null; if (dom) spans.push(dom);
     const times = findTimes(s); times.forEach(t => spans.push(t));
     for (let i = 0; i + 1 < times.length; i++) { const gap = s.slice(times[i].end, times[i + 1].start); if (/^\s*(?:to|-|until|till|hingga|sehingga|and)\s*$/i.test(gap)) spans.push({ start: times[i].end, end: times[i + 1].start }); }
-    const dt = findDate(s, now); if (dt) spans.push(dt);
+    const dt = findDate(s, now); if (dt) { spans.push(dt); const pod = /\b(?:in the\s+)?(?:morning|afternoon|evening|night|pagi|petang|malam)\b/i.exec(s.slice(0, dt.start) + ' '.repeat(dt.end - dt.start) + s.slice(dt.end)); if (pod && !times.some(t => pod.index >= t.start && pod.index < t.end)) spans.push({ start: pod.index, end: pod.index + pod[0].length }); }
     const pri = priorityOf(s); const pm = s.match(PRI_HIGH) || s.match(PRI_LOW);
     if (pm) spans.push({ start: pm.index, end: pm.index + pm[0].length });
     // merge neighbouring time words like "at 2 PM, 6 PM and 10 PM": already separate matches
@@ -250,6 +252,7 @@
       else if (rec.u === 'week' && rec.wd) d = nextWeekday(base, rec.wd, true).getTime();
       else d = base.getTime();
     }
+    if (d != null && rec && rec.u === 'week' && rec.wd && rec.wd.length && !rec.wd.includes(new Date(d).getDay())) { const x = new Date(d), h = x.getHours(), mi = x.getMinutes(), n = nextWeekday(dayStart(x), rec.wd, true); n.setHours(h, mi, 0, 0); d = n.getTime(); }
     return { d, tm, rec, notes };
   }
   function nextWeekday(from, wds, inclusive) { let x = new Date(from); for (let i = inclusive ? 0 : 1; i < 15; i++) { const c = addDays(from, i); if (wds.includes(c.getDay())) return c; } return x; }
@@ -364,8 +367,8 @@
     const make = (txt, idx) => {
       const r = readClause(txt, now);
       const c = combine(r, now, sharedForClause.dt || sharedForClause.times.length ? { dt: r.dt ? null : sharedForClause.dt, times: r.times.length ? null : sharedForClause.times } : null);
-      let title = r.body || tidy(txt);
-      const kind = (EVENT_RX.test(txt) && c.d && (c.tm || r.dt)) || /^\s*(?:event|acara)[:\s]/i.test(txt) || /^\s*add (?:an )?event\b/i.test(raw) ? 'event' : 'task';
+      let title = r.body || ((r.dt || r.times.length || r.rep) ? '' : tidy(txt));
+      const kind = (EVENT_RX.test(txt) && c.d && (c.tm || r.dt) && !START_VERB.test(r.body)) || /^\s*(?:event|acara)[:\s]/i.test(txt) || /^\s*add (?:an )?event\b/i.test(raw) ? 'event' : 'task';
       return { r, c, title: cap(shortTitle(title.replace(/^(?:event|acara)[:\s]+/i, '').replace(/^add (?:an )?event[:\s]*(?:for\s+)?/i, ''), 90)), kind, src: txt };
     };
     const made = use.map(make).filter(m => m.title);
@@ -410,7 +413,7 @@
       else if (dur) end = new Date(start.getTime() + +dur[1] * (/^(h|j)/i.test(dur[2]) ? 36e5 : 6e4));
       else end = new Date(start.getTime() + 36e5);
     } else end = addDays(start, 1);
-    const lm = /\b(?:at|in|di|@)\s+((?:[A-Z][\w&'-]*)(?:\s+[A-Z][\w&'-]*){0,3})/.exec(s0.replace(TIME_RX, ' '));
+    const lm = /\b(?:at|in|di|@)\s+((?:[A-Z][\w&'-]*)(?:\s+(?:[A-Z][\w&'-]*|\d{1,3})){0,4})/.exec(s0.replace(TIME_RX, ' '));
     return { s: start.getTime(), e: end.getTime(), tm, loc: lm ? lm[1] : null };
   }
 
@@ -438,7 +441,7 @@
     if (REFUSE_RX.test(raw)) return { type: 'refuse' };
     // otherwise: capture
     const res = interpret(raw, { now });
-    if (!res.ok) return { type: 'refuse' };
+    if (!res.ok) return { type: res.error === 'nothing-found' ? 'needs-title' : 'refuse' };
     return { type: 'add', result: res };
   }
 
