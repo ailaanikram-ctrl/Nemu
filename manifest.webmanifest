@@ -1,14 +1,15 @@
 {
-  "name": "Nemu",
+  "name": "Nemu - Smart Task Manager",
   "short_name": "Nemu",
-  "description": "Tampal satu arahan, dapat tugasan yang jelas. Berfungsi luar talian.",
+  "description": "Tampal satu arahan, dapat tugasan yang jelas. PWA dengan countdown dan dwi-bahasa.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f6f7fb",
-  "theme_color": "#5b55e7",
+  "background_color": "#f8f9fd",
+  "theme_color": "#6366f1",
   "lang": "ms",
+  "categories": ["productivity", "utilities"],
   "icons": [
     { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }

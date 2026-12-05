@@ -1,8 +1,8 @@
 'use strict';
 /* Service worker Nemu. Cache dahulu untuk rangka aplikasi, supaya ia terbuka tanpa internet. */
 
-const CACHE = 'nemu-v1';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './interpreter.js', './store.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'nemu-v2';
+const SHELL = ['./', './index.html', './styles.css', './app.js', './interpreter.js', './store.js', './i18n.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

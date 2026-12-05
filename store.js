@@ -4,7 +4,18 @@
 const KEY = 'nemu.v1';
 const LEGACY = ['nemu_tasks_v2', 'nemu_tasks', 'nemu-v10-outcomes', 'nemu-v3', 'tasks'];
 
-const BLANK = { version: 1, tasks: [], settings: { theme: 'auto', reminderTime: '09:00', alarmMinutes: 15, name: '' } };
+const BLANK = {
+  version: 2,
+  tasks: [],
+  countdowns: [],
+  settings: {
+    theme: 'auto',
+    language: 'ms',
+    reminderTime: '09:00',
+    alarmMinutes: 15,
+    name: ''
+  }
+};
 
 function read() {
   try {
@@ -12,7 +23,12 @@ function read() {
     if (raw) {
       const data = JSON.parse(raw);
       if (data && Array.isArray(data.tasks)) {
-        return { ...BLANK, ...data, settings: { ...BLANK.settings, ...(data.settings || {}) } };
+        return {
+          ...BLANK,
+          ...data,
+          countdowns: Array.isArray(data.countdowns) ? data.countdowns : [],
+          settings: { ...BLANK.settings, ...(data.settings || {}) }
+        };
       }
     }
   } catch (error) { /* data rosak: mula semula tanpa membuang yang lama */ }
@@ -76,6 +92,7 @@ function commit() {
 export const store = {
   subscribe(fn) { listeners.add(fn); fn(state); return () => listeners.delete(fn); },
   get tasks() { return state.tasks; },
+  get countdowns() { return state.countdowns; },
   get settings() { return state.settings; },
 
   add(tasks) {
@@ -105,6 +122,26 @@ export const store = {
     commit();
   },
 
+  addCountdown(countdown) {
+    const id = `cd-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    state.countdowns = [...state.countdowns, { ...countdown, id, createdAt: new Date().toISOString() }];
+    commit();
+    return id;
+  },
+
+  updateCountdown(id, patch) {
+    const index = state.countdowns.findIndex((c) => c.id === id);
+    if (index < 0) return null;
+    state.countdowns[index] = { ...state.countdowns[index], ...patch };
+    commit();
+    return state.countdowns[index];
+  },
+
+  removeCountdown(id) {
+    state.countdowns = state.countdowns.filter((c) => c.id !== id);
+    commit();
+  },
+
   saveSettings(patch) {
     state.settings = { ...state.settings, ...patch };
     commit();
@@ -112,7 +149,12 @@ export const store = {
 
   replaceAll(data) {
     if (!data || !Array.isArray(data.tasks)) throw new Error('Fail sandaran tidak sah.');
-    state = { ...BLANK, ...data, settings: { ...BLANK.settings, ...(data.settings || {}) } };
+    state = {
+      ...BLANK,
+      ...data,
+      countdowns: Array.isArray(data.countdowns) ? data.countdowns : [],
+      settings: { ...BLANK.settings, ...(data.settings || {}) }
+    };
     commit();
   },
 

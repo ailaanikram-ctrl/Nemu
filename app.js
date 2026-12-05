@@ -1,6 +1,7 @@
 'use strict';
 import { understand, toICS, nextOccurrence, VERSION } from './interpreter.js';
 import { store } from './store.js';
+import { t, setLanguage, getCurrentLanguage } from './i18n.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -8,6 +9,9 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 let view = 'capture';
 let preview = null;
+let editingCountdown = null;
+
+/* ---------- utilities ---------- */
 
 function toast(message) {
   const el = document.createElement('div');
@@ -18,67 +22,127 @@ function toast(message) {
   setTimeout(() => el.remove(), 2800);
 }
 
-const fmt = (iso) => (iso ? new Date(iso).toLocaleString('en-MY', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
-const fmtDate = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-MY', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
+const fmt = (iso, lang) => {
+  if (!iso) return '';
+  const locale = lang === 'en' ? 'en-US' : 'ms-MY';
+  return new Date(iso).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+};
 
-const whenOf = (t) => (t.dueAt ? fmt(t.dueAt) : t.dueDate ? fmtDate(t.dueDate) : 'Tiada tarikh');
+const fmtDate = (d, lang) => {
+  if (!d) return '';
+  const locale = lang === 'en' ? 'en-US' : 'ms-MY';
+  return new Date(d + 'T00:00:00').toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
+};
+
+const whenOf = (t) => {
+  const lang = getCurrentLanguage();
+  return t.dueAt ? fmt(t.dueAt, lang) : t.dueDate ? fmtDate(t.dueDate, lang) : t('task_no_date');
+};
+
 const RANK = { Critical: 0, High: 1, Medium: 2, Low: 3 };
 const byPriority = (a, b) => (RANK[a.priority] ?? 9) - (RANK[b.priority] ?? 9) || (Date.parse(a.dueAt || 0) || 9e15) - (Date.parse(b.dueAt || 0) || 9e15);
 
-/* ---------- pratonton ---------- */
+function daysBetween(date1, date2) {
+  const ms = new Date(date2) - new Date(date1);
+  return Math.ceil(ms / 86400000);
+}
+
+/* ---------- samples ---------- */
+
+const SAMPLES = {
+  sales: `Dear MPs,
+Moving forward, please submit the daily sales update at 2:00 PM, 6:00 PM and 10:00 PM (EOD).
+Please refer to the Daily Sales Record.`,
+
+  roles: `1. DM Responsibility
+- DM must brief BM and ABM on the posters.
+
+2. ABM Responsibility
+- During store visits, ABM must brief MP.
+
+3. Poster Display at Store
+- Print, laminate and display both posters.
+
+OBJECTIVE
+- Raise sales awareness.`,
+
+  simple: 'Call the dentist tomorrow at 9 AM.',
+
+  vague: 'Finish the report next week.',
+
+  malay: 'Esok pukul 9 pagi semak stok, kira baki dan hantar laporan.'
+};
+
+/* ---------- preview ---------- */
 
 function renderPreview() {
   const box = $('#preview');
   if (!preview) { box.innerHTML = ''; return; }
 
   if (!preview.tasks.length) {
-    box.innerHTML = `<div class="card empty">${esc(preview.warnings[0] || 'Tiada tindakan dijumpai.')}</div>`;
+    box.innerHTML = `<div class="card empty">${esc(preview.warnings[0] || t('preview_no_action'))}</div>`;
     return;
   }
+
+  const repeatOptions = ['Does not repeat', 'Daily', 'Weekdays', 'Weekly', 'Monthly', 'Yearly'];
+  const alarmOptions = [
+    [0, t('settings_alarm_0')],
+    [5, t('settings_alarm_5')],
+    [15, t('settings_alarm_15')],
+    [30, t('settings_alarm_30')],
+    [60, t('settings_alarm_60')],
+    [1440, t('settings_alarm_1440')]
+  ];
 
   box.innerHTML = `
     <div class="card">
       <div class="row between">
-        <h2>Nemu jumpa ${preview.tasks.length} tugasan</h2>
-        <span class="pill ${preview.needsReview ? 'warn' : 'ok'}">${preview.needsReview ? 'Perlu semakan' : 'Sedia'}</span>
+        <h2>${t('preview_found')} ${preview.tasks.length} ${t('preview_tasks')}</h2>
+        <span class="pill ${preview.needsReview ? 'warn' : 'ok'}">${preview.needsReview ? t('preview_needs_review') : t('preview_ready')}</span>
       </div>
-      <p class="muted">Semak dahulu. Tiada apa disimpan sebelum anda tekan Simpan.</p>
-      ${preview.objective ? `<div class="note"><b>Tujuan:</b> ${esc(preview.objective)}</div>` : ''}
-      ${preview.warnings.length ? `<div class="note warn"><b>Nemu tidak meneka:</b><ul>${preview.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+      <p class="muted">${t('preview_check')}</p>
+      ${preview.objective ? `<div class="note"><b>${t('preview_objective')}</b> ${esc(preview.objective)}</div>` : ''}
+      ${preview.warnings.length ? `<div class="note warn"><b>${t('preview_no_guess')}</b><ul>${preview.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
 
-      ${preview.tasks.map((t, i) => `
+      ${preview.tasks.map((task, i) => {
+        const priorityKey = `priority_${task.priority.toLowerCase()}`;
+        const repeatKey = task.repeat === 'Does not repeat' ? 'repeat_none' : `repeat_${task.repeat.toLowerCase()}`;
+        return `
         <article class="item">
-          <label class="pick"><input type="checkbox" data-pick="${i}" checked> <span class="sr">Sertakan</span></label>
+          <label class="pick"><input type="checkbox" data-pick="${i}" checked> <span class="sr">${t('preview_include')}</span></label>
           <div class="grow">
-            <input class="edit" data-title="${i}" value="${esc(t.title)}" aria-label="Tajuk tugasan ${i + 1}">
+            <input class="edit" data-title="${i}" value="${esc(task.title)}" aria-label="${t('preview_tasks')} ${i + 1}">
             <div class="tags">
-              <span class="badge ${t.priority.toLowerCase()}">${esc(t.priority)}</span>
-              ${t.owner ? `<span class="tag">${esc(t.owner)}</span>` : ''}
-              <span class="tag">${esc(whenOf(t))}</span>
-              ${t.repeat !== 'Does not repeat' ? `<span class="tag">${esc(t.repeat)}</span>` : ''}
+              <span class="badge ${task.priority.toLowerCase()}">${t(priorityKey)}</span>
+              ${task.owner ? `<span class="tag">${esc(task.owner)}</span>` : ''}
+              <span class="tag">${esc(whenOf(task))}</span>
+              ${task.repeat !== 'Does not repeat' ? `<span class="tag">${t(repeatKey)}</span>` : ''}
             </div>
-            ${t.brief ? `<p class="brief">${esc(t.brief)}</p>` : ''}
-            ${t.checklist.length ? `<ul class="check">${t.checklist.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
-            ${t.warnings.length ? `<p class="flag">${t.warnings.map(esc).join(' ')}</p>` : ''}
-            <details><summary>Teks asal</summary><p class="muted">${esc(t.sourceText)}</p></details>
+            ${task.brief ? `<p class="brief">${esc(task.brief)}</p>` : ''}
+            ${task.checklist.length ? `<ul class="check">${task.checklist.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+            ${task.warnings.length ? `<p class="flag">${task.warnings.map(esc).join(' ')}</p>` : ''}
+            <details><summary>${t('preview_source')}</summary><p class="muted">${esc(task.sourceText)}</p></details>
           </div>
-        </article>`).join('')}
+        </article>`;
+      }).join('')}
 
       <div class="fields">
-        <label>Tarikh dan masa<input type="datetime-local" id="bulkDue"></label>
-        <label>Ulangan<select id="bulkRepeat">
-          ${['Does not repeat', 'Daily', 'Weekdays', 'Weekly', 'Monthly', 'Yearly'].map((r) => `<option ${preview.tasks[0].repeat === r ? 'selected' : ''}>${r}</option>`).join('')}
+        <label>${t('preview_bulk_due')}<input type="datetime-local" id="bulkDue"></label>
+        <label>${t('preview_bulk_repeat')}<select id="bulkRepeat">
+          ${repeatOptions.map((r) => {
+            const key = r === 'Does not repeat' ? 'repeat_none' : `repeat_${r.toLowerCase()}`;
+            return `<option value="${r}" ${preview.tasks[0].repeat === r ? 'selected' : ''}>${t(key)}</option>`;
+          }).join('')}
         </select></label>
-        <label>Penggera<select id="bulkAlarm">
-          ${[[0, 'Pada waktunya'], [5, '5 minit sebelum'], [15, '15 minit sebelum'], [30, '30 minit sebelum'], [60, '1 jam sebelum'], [1440, '1 hari sebelum']]
-    .map(([v, l]) => `<option value="${v}" ${v === store.settings.alarmMinutes ? 'selected' : ''}>${l}</option>`).join('')}
+        <label>${t('preview_bulk_alarm')}<select id="bulkAlarm">
+          ${alarmOptions.map(([v, label]) => `<option value="${v}" ${v === store.settings.alarmMinutes ? 'selected' : ''}>${label}</option>`).join('')}
         </select></label>
       </div>
-      <p class="muted sm">Tarikh dan masa di atas hanya dipakai pada tugasan yang belum ada tarikh sendiri.</p>
+      <p class="muted sm">${t('preview_bulk_note')}</p>
 
       <div class="actions">
-        <button class="btn ghost" id="cancelPreview">Batal</button>
-        <button class="btn primary" id="savePreview">Simpan tugasan</button>
+        <button class="btn ghost" id="cancelPreview">${t('preview_cancel')}</button>
+        <button class="btn primary" id="savePreview">${t('preview_save')}</button>
       </div>
     </div>`;
 
@@ -105,12 +169,15 @@ function savePreview() {
         repeat,
         alarmMinutes,
         dateOrigin: task.dueAt ? task.dateOrigin : bulkDue ? 'confirmed' : task.dateOrigin,
-        warnings: dueAt ? task.warnings.filter((w) => !/tarikh|masa/i.test(w)) : task.warnings,
+        warnings: dueAt ? task.warnings.filter((w) => !/tarikh|masa|date|time/i.test(w)) : task.warnings,
         checklistDone: [],
       };
     });
 
-  if (!chosen.length) { toast('Pilih sekurang-kurangnya satu tugasan.'); return; }
+  if (!chosen.length) {
+    toast(getCurrentLanguage() === 'ms' ? 'Pilih sekurang-kurangnya satu tugasan.' : 'Select at least one task.');
+    return;
+  }
 
   store.add(chosen);
   store.saveSettings({ alarmMinutes });
@@ -118,36 +185,45 @@ function savePreview() {
   $('#input').value = '';
   renderPreview();
   switchView('tasks');
-  toast(`${chosen.length} tugasan disimpan.`);
+  toast(t('toast_saved'));
 }
 
-/* ---------- senarai tugasan ---------- */
+/* ---------- task card ---------- */
 
-function taskCard(t) {
-  const done = t.status === 'done';
-  const overdue = !done && t.dueAt && Date.parse(t.dueAt) < Date.now();
-  const checked = (t.checklistDone || []).filter(Boolean).length;
+function taskCard(task) {
+  const done = task.status === 'done';
+  const overdue = !done && task.dueAt && Date.parse(task.dueAt) < Date.now();
+  const checked = (task.checklistDone || []).filter(Boolean).length;
+  const priorityKey = `priority_${task.priority.toLowerCase()}`;
+  const repeatKey = task.repeat === 'Does not repeat' ? 'repeat_none' : `repeat_${task.repeat.toLowerCase()}`;
+
   return `
     <article class="card task ${done ? 'done' : ''}">
       <div class="item">
-        <label class="pick"><input type="checkbox" data-done="${t.id}" ${done ? 'checked' : ''}> <span class="sr">Tandakan siap</span></label>
+        <label class="pick">
+          <input type="checkbox" data-done="${task.id}" ${done ? 'checked' : ''}>
+          <span class="sr">${t('task_mark_done')}</span>
+        </label>
         <div class="grow">
-          <h3>${esc(t.title)}</h3>
+          <h3>${esc(task.title)}</h3>
           <div class="tags">
-            <span class="badge ${t.priority.toLowerCase()}">${esc(t.priority)}</span>
-            <span class="tag ${overdue ? 'late' : ''}">${overdue ? 'Lewat · ' : ''}${esc(whenOf(t))}</span>
-            ${t.owner ? `<span class="tag">${esc(t.owner)}</span>` : ''}
-            ${t.repeat !== 'Does not repeat' ? `<span class="tag">${esc(t.repeat)}</span>` : ''}
-            ${t.checklist.length ? `<span class="tag">${checked}/${t.checklist.length}</span>` : ''}
+            <span class="badge ${task.priority.toLowerCase()}">${t(priorityKey)}</span>
+            <span class="tag ${overdue ? 'late' : ''}">${overdue ? '🔥 ' : ''}${esc(whenOf(task))}</span>
+            ${task.owner ? `<span class="tag">👤 ${esc(task.owner)}</span>` : ''}
+            ${task.repeat !== 'Does not repeat' ? `<span class="tag">🔄 ${t(repeatKey)}</span>` : ''}
+            ${task.checklist.length ? `<span class="tag">✓ ${checked}/${task.checklist.length}</span>` : ''}
           </div>
-          ${t.brief ? `<p class="brief">${esc(t.brief)}</p>` : ''}
-          ${t.warnings.length ? `<p class="flag">${t.warnings.map(esc).join(' ')}</p>` : ''}
-          ${t.checklist.length ? `<ul class="check">${t.checklist.map((c, i) => `
-            <li><label><input type="checkbox" data-step="${t.id}" data-index="${i}" ${t.checklistDone?.[i] ? 'checked' : ''}> ${esc(c)}</label></li>`).join('')}</ul>` : ''}
-          ${t.sourceText ? `<details><summary>Teks asal</summary><p class="muted">${esc(t.sourceText)}</p></details>` : ''}
+          ${task.brief ? `<p class="brief">${esc(task.brief)}</p>` : ''}
+          ${task.warnings.length ? `<p class="flag">${task.warnings.map(esc).join(' ')}</p>` : ''}
+          ${task.checklist.length ? `<ul class="check">${task.checklist.map((c, i) => `
+            <li><label>
+              <input type="checkbox" data-step="${task.id}" data-index="${i}" ${task.checklistDone?.[i] ? 'checked' : ''}>
+              ${esc(c)}
+            </label></li>`).join('')}</ul>` : ''}
+          ${task.sourceText ? `<details><summary>${t('preview_source')}</summary><p class="muted">${esc(task.sourceText)}</p></details>` : ''}
           <div class="actions sm">
-            <button class="btn ghost sm" data-ics="${t.id}">Muat turun penggera</button>
-            <button class="btn danger sm" data-del="${t.id}">Buang</button>
+            ${task.dueAt ? `<button class="btn ghost sm" data-ics="${task.id}">📅 ${t('task_download_ics')}</button>` : ''}
+            <button class="btn danger sm" data-del="${task.id}">${t('task_delete')}</button>
           </div>
         </div>
       </div>
@@ -160,19 +236,48 @@ function renderTasks() {
   const all = store.tasks;
 
   const shown = all
-    .filter((t) => (filter === 'all' ? true : filter === 'done' ? t.status === 'done' : t.status !== 'done'))
-    .filter((t) => !query || `${t.title} ${t.brief || ''} ${t.owner || ''}`.toLowerCase().includes(query))
+    .filter((task) => (filter === 'all' ? true : filter === 'done' ? task.status === 'done' : task.status !== 'done'))
+    .filter((task) => !query || `${task.title} ${task.brief || ''} ${task.owner || ''}`.toLowerCase().includes(query))
     .sort(byPriority);
 
-  const open = all.filter((t) => t.status !== 'done').length;
+  const open = all.filter((task) => task.status !== 'done').length;
+  const today = all.filter((task) => {
+    if (!task.dueDate || task.status === 'done') return false;
+    return task.dueDate === new Date().toISOString().slice(0, 10);
+  }).length;
+  const overdue = all.filter((task) => {
+    if (task.status === 'done' || !task.dueAt) return false;
+    return Date.parse(task.dueAt) < Date.now();
+  }).length;
+
   $('#counts').innerHTML = `
-    <div class="metric"><span>Semua</span><b>${all.length}</b></div>
-    <div class="metric"><span>Belum siap</span><b>${open}</b></div>
-    <div class="metric"><span>Siap</span><b>${all.length - open}</b></div>`;
+    <div class="metric">
+      <div class="metric-value">${all.length}</div>
+      <div class="metric-label">${t('metric_total')}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">${open}</div>
+      <div class="metric-label">${t('metric_open')}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">${all.length - open}</div>
+      <div class="metric-label">${t('metric_done')}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">${today}</div>
+      <div class="metric-label">${t('metric_today')}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-value">${overdue}</div>
+      <div class="metric-label">${t('metric_overdue')}</div>
+    </div>`;
 
   $('#taskList').innerHTML = shown.length
     ? shown.map(taskCard).join('')
-    : `<div class="card empty">${all.length ? 'Tiada yang sepadan.' : 'Belum ada tugasan. Tampal arahan di tab Faham.'}</div>`;
+    : `<div class="empty-state">
+        <div class="empty-state-icon">📋</div>
+        <h3>${filter === 'done' ? t('tasks_empty_done') : query ? t('tasks_empty_search') : t('tasks_empty_open')}</h3>
+      </div>`;
 
   bindTaskEvents();
 }
@@ -183,10 +288,17 @@ function bindTaskEvents() {
       const id = box.dataset.done;
       const task = store.tasks.find((t) => t.id === id);
       if (!task) return;
+
       if (box.checked && task.repeat !== 'Does not repeat' && task.dueAt) {
         const next = nextOccurrence(task.dueAt, task.repeat);
-        store.update(id, { status: 'open', dueAt: next, dueDate: next.slice(0, 10), checklistDone: [], lastCompletedAt: new Date().toISOString() });
-        toast('Siap. Tugasan berulang dialih ke tarikh berikutnya.');
+        store.update(id, {
+          status: 'open',
+          dueAt: next,
+          dueDate: next.slice(0, 10),
+          checklistDone: [],
+          lastCompletedAt: new Date().toISOString()
+        });
+        toast(getCurrentLanguage() === 'ms' ? 'Siap. Tugasan dialih ke tarikh berikutnya.' : 'Done. Task moved to next occurrence.');
       } else {
         store.update(id, { status: box.checked ? 'done' : 'open' });
       }
@@ -203,183 +315,520 @@ function bindTaskEvents() {
     };
   });
 
-  $$('[data-del]').forEach((btn) => {
-    btn.onclick = () => { if (confirm('Buang tugasan ini?')) { store.remove(btn.dataset.del); toast('Dibuang.'); } };
-  });
-
   $$('[data-ics]').forEach((btn) => {
     btn.onclick = () => {
       const task = store.tasks.find((t) => t.id === btn.dataset.ics);
-      const ics = task && toICS(task, { alarmMinutes: task.alarmMinutes ?? store.settings.alarmMinutes });
-      if (!ics) { toast('Tetapkan tarikh dan masa dahulu.'); return; }
-      download(`${task.title.replace(/[^a-z0-9]+/gi, '-').slice(0, 40) || 'nemu'}.ics`, ics, 'text/calendar');
-      toast('Buka fail itu untuk menghidupkan penggera.');
+      if (!task) return;
+      const ics = toICS(task, store.settings);
+      if (!ics) {
+        toast(getCurrentLanguage() === 'ms' ? 'Tugasan perlu tarikh dan masa.' : 'Task needs date and time.');
+        return;
+      }
+      const blob = new Blob([ics], { type: 'text/calendar' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${task.title.slice(0, 30)}.ics`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast(getCurrentLanguage() === 'ms' ? 'Fail .ics dimuat turun' : '.ics file downloaded');
+    };
+  });
+
+  $$('[data-del]').forEach((btn) => {
+    btn.onclick = () => {
+      if (confirm(getCurrentLanguage() === 'ms' ? 'Padam tugasan ini?' : 'Delete this task?')) {
+        store.remove(btn.dataset.del);
+        toast(t('toast_deleted'));
+      }
     };
   });
 }
 
-/* ---------- hari ini ---------- */
+/* ---------- today view ---------- */
 
 function renderToday() {
-  const items = store.tasks.filter((t) => t.status !== 'done').sort(byPriority);
-  const next = items[0];
-  $('#todayList').innerHTML = next
-    ? `<article class="card now">
-        <span class="pill ok">Buat dahulu</span>
-        <h2>${esc(next.title)}</h2>
-        <div class="tags"><span class="badge ${next.priority.toLowerCase()}">${esc(next.priority)}</span><span class="tag">${esc(whenOf(next))}</span></div>
-        ${next.brief ? `<p class="brief">${esc(next.brief)}</p>` : ''}
-      </article>` + items.slice(1, 8).map(taskCard).join('')
-    : '<div class="card empty">Tiada yang menunggu. Tenang.</div>';
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const all = store.tasks.filter((t) => t.status !== 'done');
+
+  const todayTasks = all.filter((t) => t.dueDate === today).sort(byPriority);
+  const upcoming = all.filter((t) => t.dueDate && t.dueDate > today).sort(byPriority).slice(0, 5);
+  const overdue = all.filter((t) => t.dueAt && Date.parse(t.dueAt) < now).sort(byPriority);
+
+  let html = '';
+
+  if (overdue.length) {
+    html += `<div class="card" style="border-left: 4px solid var(--bad);">
+      <h3 style="color: var(--bad);">⚠️ ${getCurrentLanguage() === 'ms' ? 'Lewat' : 'Overdue'} (${overdue.length})</h3>
+      ${overdue.slice(0, 3).map(taskCard).join('')}
+    </div>`;
+  }
+
+  if (todayTasks.length) {
+    html += `<h2 style="margin: var(--space-lg) 0 var(--space-md);">${t('today_next_action')}</h2>`;
+    html += todayTasks.map(taskCard).join('');
+  }
+
+  if (upcoming.length) {
+    html += `<h2 style="margin: var(--space-xl) 0 var(--space-md);">${t('today_upcoming')}</h2>`;
+    html += upcoming.map(taskCard).join('');
+  }
+
+  if (!html) {
+    html = `<div class="empty-state">
+      <div class="empty-state-icon">✨</div>
+      <h3>${t('today_empty')}</h3>
+    </div>`;
+  }
+
+  $('#todayList').innerHTML = html;
   bindTaskEvents();
 }
 
-/* ---------- tetapan ---------- */
+/* ---------- countdown view ---------- */
+
+const COUNTDOWN_COLORS = {
+  birthday: { bg: '#ec4899', light: '#f472b6' },
+  anniversary: { bg: '#ef4444', light: '#f87171' },
+  deadline: { bg: '#f59e0b', light: '#fbbf24' },
+  holiday: { bg: '#8b5cf6', light: '#a78bfa' },
+  event: { bg: '#06b6d4', light: '#22d3ee' },
+  other: { bg: '#6366f1', light: '#818cf8' }
+};
+
+function renderCountdowns() {
+  const countdowns = store.countdowns.slice().sort((a, b) => {
+    const daysA = daysBetween(new Date(), a.date);
+    const daysB = daysBetween(new Date(), b.date);
+    return daysA - daysB;
+  });
+
+  let html = '';
+
+  if (countdowns.length) {
+    html = countdowns.map((cd) => {
+      const days = daysBetween(new Date(), cd.date);
+      const isToday = days === 0;
+      const isOverdue = days < 0;
+      const colors = COUNTDOWN_COLORS[cd.category] || COUNTDOWN_COLORS.other;
+
+      let daysLabel;
+      if (isToday) {
+        daysLabel = `<div class="countdown-number today">
+          <div class="days">${t('countdown_today')}</div>
+        </div>`;
+      } else if (isOverdue) {
+        daysLabel = `<div class="countdown-number overdue">
+          <div class="days">${Math.abs(days)}</div>
+          <div class="label">${t('countdown_overdue')}</div>
+        </div>`;
+      } else {
+        daysLabel = `<div class="countdown-number" style="background: linear-gradient(135deg, ${colors.bg}, ${colors.light});">
+          <div class="days">${days}</div>
+          <div class="label">${t('countdown_days_before')}</div>
+        </div>`;
+      }
+
+      const dateStr = new Date(cd.date).toLocaleDateString(getCurrentLanguage() === 'ms' ? 'ms-MY' : 'en-US', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric'
+      });
+
+      return `<div class="countdown-card" style="--accent-color: ${colors.bg}; --accent-color-light: ${colors.light};">
+        ${daysLabel}
+        <div class="countdown-info">
+          <h3>${esc(cd.title)}</h3>
+          <div class="countdown-meta">
+            <span class="tag">${cd.category === 'birthday' ? '🎂' : cd.category === 'anniversary' ? '💝' : cd.category === 'deadline' ? '📅' : cd.category === 'holiday' ? '🎉' : cd.category === 'event' ? '📌' : '⭐'} ${t(`countdown_category_${cd.category}`)}</span>
+            <span class="muted sm">${dateStr}</span>
+            ${cd.repeat ? `<span class="tag">🔄 ${t('countdown_repeat_label')}</span>` : ''}
+          </div>
+        </div>
+        <div class="actions sm" style="margin-left: auto;">
+          <button class="btn ghost sm" data-edit-cd="${cd.id}">${t('countdown_edit')}</button>
+          <button class="btn danger sm" data-del-cd="${cd.id}">${t('countdown_delete')}</button>
+        </div>
+      </div>`;
+    }).join('');
+  } else {
+    html = `<div class="empty-state">
+      <div class="empty-state-icon">📅</div>
+      <h3>${t('countdown_empty')}</h3>
+    </div>`;
+  }
+
+  html += `<button class="btn primary" id="addCountdown" style="margin-top: var(--space-lg);">+ ${t('countdown_add')}</button>`;
+
+  $('#countdownList').innerHTML = html;
+  bindCountdownEvents();
+}
+
+function bindCountdownEvents() {
+  $('#addCountdown')?.addEventListener('click', () => {
+    editingCountdown = null;
+    showCountdownForm();
+  });
+
+  $$('[data-edit-cd]').forEach((btn) => {
+    btn.onclick = () => {
+      const cd = store.countdowns.find((c) => c.id === btn.dataset.editCd);
+      if (cd) {
+        editingCountdown = cd;
+        showCountdownForm(cd);
+      }
+    };
+  });
+
+  $$('[data-del-cd]').forEach((btn) => {
+    btn.onclick = () => {
+      if (confirm(getCurrentLanguage() === 'ms' ? 'Padam tarikh penting ini?' : 'Delete this important date?')) {
+        store.removeCountdown(btn.dataset.delCd);
+        toast(t('toast_deleted'));
+      }
+    };
+  });
+}
+
+function showCountdownForm(cd = null) {
+  const categories = ['birthday', 'anniversary', 'deadline', 'holiday', 'event', 'other'];
+  const colors = Object.keys(COUNTDOWN_COLORS);
+
+  const form = `<div class="card">
+    <h3>${cd ? t('countdown_edit') : t('countdown_add')}</h3>
+    <div class="fields">
+      <label>${t('countdown_title_label')}
+        <input type="text" id="cdTitle" value="${cd ? esc(cd.title) : ''}" placeholder="${t('countdown_title_placeholder')}" required>
+      </label>
+      <label>${t('countdown_date_label')}
+        <input type="date" id="cdDate" value="${cd ? cd.date : ''}" required>
+      </label>
+    </div>
+    <label>${t('countdown_category_label')}
+      <select id="cdCategory">
+        ${categories.map((cat) => `<option value="${cat}" ${cd && cd.category === cat ? 'selected' : ''}>${t(`countdown_category_${cat}`)}</option>`).join('')}
+      </select>
+    </label>
+    <label>
+      <input type="checkbox" id="cdRepeat" ${cd && cd.repeat ? 'checked' : ''} style="width: auto; margin-right: 8px;">
+      ${t('countdown_repeat_label')}
+    </label>
+    <div class="actions">
+      <button class="btn ghost" id="cancelCdForm">${t('countdown_cancel')}</button>
+      <button class="btn primary" id="saveCdForm">${t('countdown_save')}</button>
+    </div>
+  </div>`;
+
+  $('#countdownList').insertAdjacentHTML('afterbegin', form);
+
+  $('#cancelCdForm').onclick = () => {
+    $('#countdownList').querySelector('.card').remove();
+    editingCountdown = null;
+  };
+
+  $('#saveCdForm').onclick = () => {
+    const title = $('#cdTitle').value.trim();
+    const date = $('#cdDate').value;
+    const category = $('#cdCategory').value;
+    const repeat = $('#cdRepeat').checked;
+
+    if (!title || !date) {
+      toast(getCurrentLanguage() === 'ms' ? 'Sila isi tajuk dan tarikh.' : 'Please fill in title and date.');
+      return;
+    }
+
+    const data = { title, date, category, repeat };
+
+    if (editingCountdown) {
+      store.updateCountdown(editingCountdown.id, data);
+    } else {
+      store.addCountdown(data);
+    }
+
+    $('#countdownList').querySelector('.card').remove();
+    editingCountdown = null;
+    toast(t('toast_saved'));
+  };
+}
+
+/* ---------- settings ---------- */
 
 function renderSettings() {
   const s = store.settings;
+  const themeOptions = [
+    ['auto', t('settings_theme_auto')],
+    ['light', t('settings_theme_light')],
+    ['dark', t('settings_theme_dark')]
+  ];
+
   $('#settingsBody').innerHTML = `
     <div class="card">
-      <h3>Nama</h3>
-      <input id="setName" value="${esc(s.name)}" placeholder="Pilihan">
-    </div>
-    <div class="card">
-      <h3>Tema</h3>
-      <div class="tags">${['auto', 'light', 'dark'].map((t) => `<button class="btn ghost sm" data-theme="${t}" aria-pressed="${s.theme === t}">${t}</button>`).join('')}</div>
-    </div>
-    <div class="card">
-      <h3>Peringatan</h3>
-      <p class="muted sm">Peranti ini sahaja. Nemu hanya memberi peringatan apabila aplikasi dibuka. Untuk penggera yang berbunyi walaupun aplikasi tertutup, muat turun fail kalendar pada tugasan.</p>
-      <label>Masa lalai untuk tugasan tanpa jam<input type="time" id="setTime" value="${esc(s.reminderTime)}"></label>
-      <button class="btn ghost sm" id="askNotify">Benarkan pemberitahuan</button>
-    </div>
-    <div class="card">
-      <h3>Data anda</h3>
-      <p class="muted sm">Semuanya tersimpan dalam peranti ini sahaja. Tiada apa dihantar ke mana-mana pelayan.</p>
-      <div class="actions sm">
-        <button class="btn ghost sm" id="exportData">Muat turun salinan</button>
-        <button class="btn ghost sm" id="importData">Pulihkan salinan</button>
-        <button class="btn danger sm" id="clearDone">Buang yang siap</button>
+      <h3>${t('settings_language')}</h3>
+      <div class="fields">
+        <label>
+          <select id="langSelect">
+            <option value="ms" ${s.language === 'ms' ? 'selected' : ''}>${t('settings_language_ms')}</option>
+            <option value="en" ${s.language === 'en' ? 'selected' : ''}>${t('settings_language_en')}</option>
+          </select>
+        </label>
       </div>
-      <input type="file" id="importFile" accept="application/json" hidden>
     </div>
-    <p class="muted sm">Nemu ${esc(VERSION)}</p>`;
 
-  $('#setName').onchange = (e) => { store.saveSettings({ name: e.target.value.trim().slice(0, 40) }); toast('Disimpan.'); };
-  $('#setTime').onchange = (e) => { store.saveSettings({ reminderTime: e.target.value || '09:00' }); toast('Disimpan.'); };
-  $$('[data-theme]').forEach((b) => { b.onclick = () => { store.saveSettings({ theme: b.dataset.theme }); applyTheme(); renderSettings(); }; });
-  $('#askNotify').onclick = async () => {
-    if (!('Notification' in window)) { toast('Pelayar ini tidak menyokong pemberitahuan.'); return; }
-    toast(`Pemberitahuan: ${await Notification.requestPermission()}`);
-  };
-  $('#exportData').onclick = () => download('nemu-backup.json', JSON.stringify(store.snapshot(), null, 2), 'application/json');
-  $('#importData').onclick = () => $('#importFile').click();
-  $('#importFile').onchange = async (e) => {
+    <div class="card">
+      <h3>${t('settings_theme')}</h3>
+      <div class="fields">
+        <label>
+          <select id="themeSelect">
+            ${themeOptions.map(([val, label]) => `<option value="${val}" ${s.theme === val ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>${t('settings_name')}</h3>
+      <div class="fields">
+        <label>
+          <input type="text" id="nameInput" value="${esc(s.name || '')}" placeholder="${t('settings_name_placeholder')}">
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>${t('settings_data')}</h3>
+      <div class="actions">
+        <button class="btn ghost" id="backupBtn">📥 ${t('settings_backup')}</button>
+        <button class="btn ghost" id="restoreBtn">📤 ${t('settings_restore')}</button>
+        <button class="btn danger" id="clearDoneBtn">${t('settings_clear_done')}</button>
+      </div>
+      <input type="file" id="restoreFile" accept=".json" style="display: none;">
+    </div>
+
+    <div class="card">
+      <p class="muted sm">${t('settings_privacy')}</p>
+      <p class="muted sm">${t('settings_version')}: ${VERSION}</p>
+    </div>`;
+
+  bindSettingsEvents();
+}
+
+function bindSettingsEvents() {
+  $('#langSelect')?.addEventListener('change', (e) => {
+    const lang = e.target.value;
+    setLanguage(lang);
+    store.saveSettings({ language: lang });
+    refreshUI();
+  });
+
+  $('#themeSelect')?.addEventListener('change', (e) => {
+    const theme = e.target.value;
+    store.saveSettings({ theme });
+    applyTheme(theme);
+  });
+
+  $('#nameInput')?.addEventListener('blur', (e) => {
+    store.saveSettings({ name: e.target.value.trim() });
+  });
+
+  $('#backupBtn')?.addEventListener('click', () => {
+    const data = store.snapshot();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nemu-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast(t('toast_backup_downloaded'));
+  });
+
+  $('#restoreBtn')?.addEventListener('click', () => {
+    $('#restoreFile').click();
+  });
+
+  $('#restoreFile')?.addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    try {
-      store.replaceAll(JSON.parse(await file.text()));
-      toast('Data dipulihkan.');
-      renderSettings();
-    } catch (error) { toast(error.message); }
-    e.target.value = '';
-  };
-  $('#clearDone').onclick = () => { if (confirm('Buang semua tugasan yang siap?')) { store.clearDone(); toast('Dibuang.'); } };
-}
-
-/* ---------- rangka ---------- */
-
-function download(name, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function applyTheme() {
-  const t = store.settings.theme;
-  document.documentElement.dataset.theme = t === 'auto' ? '' : t;
-}
-
-const TITLES = { capture: 'Faham', today: 'Hari ini', tasks: 'Tugasan', settings: 'Tetapan' };
-
-function switchView(id) {
-  view = id;
-  $$('.view').forEach((v) => v.classList.toggle('active', v.id === id));
-  $$('[data-view]').forEach((b) => {
-    const on = b.dataset.view === id;
-    b.classList.toggle('active', on);
-    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const data = JSON.parse(evt.target.result);
+        store.replaceAll(data);
+        toast(t('toast_restored'));
+        refreshUI();
+      } catch (err) {
+        toast(t('toast_error'));
+      }
+    };
+    reader.readAsText(file);
   });
-  $('#pageTitle').textContent = TITLES[id];
-  if (id === 'tasks') renderTasks();
-  if (id === 'today') renderToday();
-  if (id === 'settings') renderSettings();
-}
 
-/* ---------- peringatan dalam aplikasi ---------- */
-
-function checkReminders() {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  const now = Date.now();
-  for (const task of store.tasks) {
-    if (task.status === 'done' || task.notifiedAt || !task.dueAt) continue;
-    if (Date.parse(task.dueAt) <= now) {
-      new Notification(task.title, { body: task.brief || 'Tugasan Nemu sudah sampai masanya.', tag: `nemu-${task.id}` });
-      store.update(task.id, { notifiedAt: new Date().toISOString() });
+  $('#clearDoneBtn')?.addEventListener('click', () => {
+    if (confirm(getCurrentLanguage() === 'ms' ? 'Padam semua tugasan siap?' : 'Clear all completed tasks?')) {
+      store.clearDone();
+      toast(t('toast_cleared'));
     }
-  }
+  });
 }
 
-/* ---------- mula ---------- */
+/* ---------- navigation ---------- */
 
-$$('[data-view]').forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
-
-$('#understand').onclick = () => {
-  const text = $('#input').value;
-  if (!text.trim()) { toast('Tampal arahan dahulu.'); return; }
-  try {
-    preview = understand(text);
-    renderPreview();
-    $('#preview').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  } catch (error) {
-    $('#preview').innerHTML = `<div class="card empty">Gagal memahami teks: ${esc(error.message)}</div>`;
-  }
+const VIEWS = {
+  capture: { render: renderCapture, title: 'nav_capture' },
+  today: { render: renderToday, title: 'nav_today' },
+  tasks: { render: renderTasks, title: 'nav_tasks' },
+  countdown: { render: renderCountdowns, title: 'nav_countdown' },
+  settings: { render: renderSettings, title: 'nav_settings' }
 };
 
-$('#clear').onclick = () => { $('#input').value = ''; preview = null; renderPreview(); $('#input').focus(); };
+function switchView(newView) {
+  view = newView;
 
-$('#input').onkeydown = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') $('#understand').click(); };
+  $$('.view').forEach((el) => el.classList.remove('active'));
+  $$('.nav button, .mobilebar button').forEach((btn) => btn.classList.remove('active'));
 
-$$('[data-sample]').forEach((b) => {
-  const samples = {
-    sales: 'Dear MPs,\nMoving forward, please submit the daily sales update at 2:00 PM, 6:00 PM and 10:00 PM (EOD).\nPlease refer to the Daily Sales Record and calculate the remaining balance.',
-    roles: '1. DM Responsibility\n- DM must brief BM and ABM on the Sales KPI posters.\n2. ABM Responsibility\n- During store visits, ABM must brief MP.\n3. Poster Display at Store\n- Print, laminate and display both posters in the RA area.\nOBJECTIVE\n- Raise sales awareness across all stores.',
-    simple: 'Call the dentist tomorrow at 9 AM.',
-    vague: 'Finish the report next week sometime.',
-    malay: 'Esok pukul 9 pagi semak stok, kira baki dan hantar laporan kepada pengurus.',
+  $(`#${newView}`)?.classList.add('active');
+  $$(`[data-view="${newView}"]`).forEach((btn) => btn.classList.add('active'));
+
+  $('#pageTitle').textContent = t(VIEWS[newView].title);
+
+  VIEWS[newView].render();
+}
+
+function renderCapture() {
+  // Static content, translations handled on page load
+}
+
+function applyTheme(theme) {
+  if (theme === 'auto') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+}
+
+function refreshUI() {
+  updateStaticText();
+  switchView(view);
+}
+
+function updateStaticText() {
+  // Update all static text elements
+  $('#pageTitle').textContent = t(VIEWS[view].title);
+
+  // Capture view
+  $('#capture h1').innerHTML = `${t('capture_title')}<br><span class="accent">${t('capture_subtitle')}</span>`;
+  $('#capture .hero p').textContent = t('capture_desc');
+  $('#capture label[for="input"] b').textContent = t('capture_label');
+  $('#input').placeholder = t('capture_placeholder');
+  $('#clear').textContent = t('capture_clear');
+  $('#understand').textContent = t('capture_understand');
+
+  $$('[data-sample]').forEach((btn) => {
+    const sample = btn.dataset.sample;
+    btn.textContent = t(`sample_${sample}`);
+  });
+
+  // Today view
+  if ($('#today h1')) $('#today h1').textContent = t('today_title');
+  if ($('#today .hero p')) $('#today .hero p').textContent = t('today_subtitle');
+
+  // Tasks view
+  if ($('#tasks h1')) $('#tasks h1').textContent = t('tasks_title');
+  if ($('#search')) {
+    $('#search').previousElementSibling.textContent = t('tasks_search');
+    $('#search').placeholder = t('tasks_search_placeholder');
+  }
+  if ($('#filter')) {
+    $('#filter').previousElementSibling.textContent = t('tasks_filter');
+    const opts = $('#filter').options;
+    opts[0].textContent = t('tasks_filter_open');
+    opts[1].textContent = t('tasks_filter_done');
+    opts[2].textContent = t('tasks_filter_all');
+  }
+
+  // Nav buttons
+  $$('[data-view]').forEach((btn) => {
+    const v = btn.dataset.view;
+    btn.textContent = t(`nav_${v}`);
+  });
+
+  // Status pill
+  $('.pill.ok').textContent = t('status_offline_ready');
+}
+
+/* ---------- init ---------- */
+
+function init() {
+  // Load language and theme
+  const savedLang = store.settings.language || 'ms';
+  setLanguage(savedLang);
+  applyTheme(store.settings.theme || 'auto');
+
+  // Update static text
+  updateStaticText();
+
+  // Navigation
+  $$('[data-view]').forEach((btn) => {
+    btn.onclick = () => switchView(btn.dataset.view);
+  });
+
+  // Capture view
+  $('#understand').onclick = () => {
+    const text = $('#input').value.trim();
+    if (!text) {
+      toast(getCurrentLanguage() === 'ms' ? 'Sila masukkan teks.' : 'Please enter some text.');
+      return;
+    }
+    preview = understand(text);
+    renderPreview();
   };
-  b.onclick = () => { $('#input').value = samples[b.dataset.sample]; $('#understand').click(); };
-});
 
-$('#search').oninput = renderTasks;
-$('#filter').onchange = renderTasks;
+  $('#clear').onclick = () => {
+    $('#input').value = '';
+    preview = null;
+    renderPreview();
+  };
 
-store.subscribe(() => {
-  if (view === 'tasks') renderTasks();
-  if (view === 'today') renderToday();
-});
+  $$('[data-sample]').forEach((btn) => {
+    btn.onclick = () => {
+      $('#input').value = SAMPLES[btn.dataset.sample];
+    };
+  });
 
-applyTheme();
-switchView('capture');
-checkReminders();
-setInterval(checkReminders, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkReminders(); });
+  // Keyboard shortcut
+  $('#input').addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      $('#understand').click();
+    }
+  });
 
-if ('serviceWorker' in navigator) {
-  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  // Tasks view
+  $('#search')?.addEventListener('input', renderTasks);
+  $('#filter')?.addEventListener('change', renderTasks);
+
+  // Store subscription
+  store.subscribe(() => {
+    if (view === 'tasks') renderTasks();
+    if (view === 'today') renderToday();
+    if (view === 'countdown') renderCountdowns();
+  });
+
+  // Service worker
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Initial view
+  switchView('capture');
+}
+
+// Start
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
 }

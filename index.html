@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#5b55e7">
+<meta name="theme-color" content="#6366f1">
 <meta name="description" content="Nemu: tampal satu arahan, dapat tugasan yang jelas. Berfungsi luar talian, data kekal dalam peranti anda.">
 <title>Nemu</title>
 <link rel="manifest" href="./manifest.webmanifest">
@@ -14,11 +14,15 @@
 <body>
 <div class="app">
   <aside class="side">
-    <div class="brand"><span class="mark">N</span> Nemu</div>
-    <nav class="nav" aria-label="Navigasi utama">
+    <div class="brand">
+      <span class="mark">N</span>
+      Nemu
+    </div>
+    <nav class="nav" aria-label="Main navigation">
       <button data-view="capture">Faham</button>
-      <button data-view="today">Hari ini</button>
+      <button data-view="today">Hari Ini</button>
       <button data-view="tasks">Tugasan</button>
+      <button data-view="countdown">Tarikh Penting</button>
       <button data-view="settings">Tetapan</button>
     </nav>
     <p class="muted sm pad">Data anda kekal dalam peranti ini.</p>
@@ -30,6 +34,7 @@
       <span class="pill ok">Luar talian sedia</span>
     </header>
 
+    <!-- CAPTURE VIEW -->
     <section id="capture" class="view active">
       <div class="hero">
         <h1>Satu tampalan.<br><span class="accent">Tugasan yang jelas.</span></h1>
@@ -48,7 +53,7 @@
         </div>
         <div class="actions">
           <button class="btn ghost" id="clear">Kosongkan</button>
-          <span class="muted sm">Ctrl / &#8984; + Enter</span>
+          <span class="muted sm">Ctrl / ⌘ + Enter</span>
           <button class="btn primary" id="understand">Faham teks ini</button>
         </div>
       </div>
@@ -56,36 +61,61 @@
       <div id="preview"></div>
     </section>
 
+    <!-- TODAY VIEW -->
     <section id="today" class="view">
-      <div class="hero"><h1>Hari ini</h1><p class="muted">Tindakan paling penting dahulu.</p></div>
+      <div class="hero">
+        <h1>Hari Ini</h1>
+        <p class="muted">Tindakan paling penting dahulu.</p>
+      </div>
       <div id="todayList"></div>
     </section>
 
+    <!-- TASKS VIEW -->
     <section id="tasks" class="view">
-      <div class="hero"><h1>Tugasan</h1></div>
+      <div class="hero">
+        <h1>Tugasan</h1>
+      </div>
       <div id="counts" class="metrics"></div>
       <div class="fields">
-        <label>Cari<input id="search" placeholder="Cari tugasan" type="search"></label>
-        <label>Tapis<select id="filter">
-          <option value="open">Belum siap</option>
-          <option value="done">Siap</option>
-          <option value="all">Semua</option>
-        </select></label>
+        <label>Cari
+          <input id="search" placeholder="Cari tugasan" type="search">
+        </label>
+        <label>Tapis
+          <select id="filter">
+            <option value="open">Belum siap</option>
+            <option value="done">Siap</option>
+            <option value="all">Semua</option>
+          </select>
+        </label>
       </div>
       <div id="taskList"></div>
     </section>
 
+    <!-- COUNTDOWN VIEW -->
+    <section id="countdown" class="view">
+      <div class="hero">
+        <h1>Tarikh Penting</h1>
+        <p class="muted">Jejak hari istimewa dan tarikh akhir penting.</p>
+      </div>
+      <div id="countdownList"></div>
+    </section>
+
+    <!-- SETTINGS VIEW -->
     <section id="settings" class="view">
-      <div class="hero"><h1>Tetapan</h1></div>
+      <div class="hero">
+        <h1>Tetapan</h1>
+      </div>
       <div id="settingsBody"></div>
     </section>
   </main>
 </div>
 
-<nav class="mobilebar" aria-label="Navigasi">
+<!-- MOBILE NAVIGATION -->
+<nav class="mobilebar" aria-label="Mobile navigation">
   <button data-view="capture">Faham</button>
   <button data-view="today">Hari ini</button>
   <button data-view="tasks">Tugasan</button>
+  <button data-view="countdown">Tarikh</button>
   <button data-view="settings">Tetapan</button>
 </nav>
 
