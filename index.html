@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#000000">
-<meta name="description" content="Nemu: tampal satu arahan, dapat tugasan yang jelas. Berfungsi luar talian, data kekal dalam peranti anda.">
+<meta name="theme-color" content="#0a0812">
+<meta name="description" content="Nemu: tampal satu arahan, dapat tugasan yang jelas. Berfungsi luar talian.">
 <title>Nemu</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -18,109 +18,81 @@
 <div class="app">
   <aside class="side">
     <div class="brand">
-      <span class="mark">N</span>
+      <div class="brand-logo"><img src="./icon.svg" alt="" width="42" height="42"></div>
       Nemu
     </div>
-    <nav class="nav" aria-label="Main navigation">
-      <button data-view="capture">Faham</button>
-      <button data-view="today">Hari Ini</button>
-      <button data-view="tasks">Tugasan</button>
-      <button data-view="countdown">Tarikh Penting</button>
-      <button data-view="settings">Tetapan</button>
-    </nav>
-    <p class="muted sm pad">Data anda kekal dalam peranti ini.</p>
+    <nav class="nav" id="sideNav" aria-label="Navigasi utama"></nav>
+    <div class="side-foot">
+      <span>Data anda kekal dalam peranti ini</span>
+    </div>
   </aside>
 
   <main class="main">
     <header class="top">
       <b id="pageTitle">Faham</b>
-      <span class="pill ok">Luar talian sedia</span>
+      <span class="pill ok" id="statusPill">Luar talian sedia</span>
     </header>
 
-    <!-- CAPTURE VIEW -->
     <section id="capture" class="view active">
       <div class="hero">
-        <h1>Satu tampalan.<br><span class="accent">Tugasan yang jelas.</span></h1>
-        <p class="muted">Tampal mesej kerja, nota atau fikiran. Nemu pecahkan jadi tugasan sebenar dan tidak sekali-kali mencipta tarikh yang anda tidak sebut.</p>
+        <h1 id="captureH1">Satu tampalan.<br><span class="accent">Tugasan yang jelas.</span></h1>
+        <p class="muted" id="captureDesc">Tampal mesej kerja, nota atau fikiran. Nemu pecahkan jadi tugasan sebenar dan tidak sekali-kali mencipta tarikh yang anda tidak sebut.</p>
       </div>
 
       <div class="card">
-        <label for="input"><b>Arahan, mesej atau nota</b></label>
-        <textarea id="input" rows="7" placeholder="Contoh: Submit the daily sales update at 2 PM, 6 PM and 10 PM. Refer to the Daily Sales Record."></textarea>
-        <div class="tags">
-          <button class="btn ghost sm" data-sample="sales">Contoh jualan</button>
-          <button class="btn ghost sm" data-sample="roles">Mesej berperingkat</button>
-          <button class="btn ghost sm" data-sample="simple">Satu tugasan</button>
-          <button class="btn ghost sm" data-sample="vague">Tarikh kabur</button>
-          <button class="btn ghost sm" data-sample="malay">Bahasa Melayu</button>
-        </div>
+        <label for="input" id="captureLabel">Arahan, mesej atau nota</label>
+        <textarea id="input" rows="7" placeholder=""></textarea>
+        <div class="tags" id="sampleBtns"></div>
         <div class="actions">
-          <button class="btn ghost" id="clear">Kosongkan</button>
+          <button class="btn ghost" id="clear"></button>
           <span class="muted sm">Ctrl / ⌘ + Enter</span>
-          <button class="btn primary" id="understand">Faham teks ini</button>
+          <button class="btn primary" id="understand"></button>
         </div>
       </div>
 
       <div id="preview"></div>
     </section>
 
-    <!-- TODAY VIEW -->
     <section id="today" class="view">
       <div class="hero">
-        <h1>Hari Ini</h1>
-        <p class="muted">Tindakan paling penting dahulu.</p>
+        <h1 id="todayH1">Hari Ini</h1>
+        <p class="muted" id="todayDesc">Tindakan paling penting dahulu.</p>
       </div>
       <div id="todayList"></div>
     </section>
 
-    <!-- TASKS VIEW -->
     <section id="tasks" class="view">
-      <div class="hero">
-        <h1>Tugasan</h1>
-      </div>
+      <div class="hero"><h1 id="tasksH1">Tugasan</h1></div>
       <div id="counts" class="metrics"></div>
       <div class="fields">
-        <label>Cari
-          <input id="search" placeholder="Cari tugasan" type="search">
-        </label>
-        <label>Tapis
+        <label id="searchLabel">Cari<input id="search" placeholder="" type="search"></label>
+        <label id="filterLabel">Tapis
           <select id="filter">
-            <option value="open">Belum siap</option>
-            <option value="done">Siap</option>
-            <option value="all">Semua</option>
+            <option value="open"></option>
+            <option value="done"></option>
+            <option value="all"></option>
           </select>
         </label>
       </div>
       <div id="taskList"></div>
     </section>
 
-    <!-- COUNTDOWN VIEW -->
     <section id="countdown" class="view">
       <div class="hero">
-        <h1>Tarikh Penting</h1>
-        <p class="muted">Jejak hari istimewa dan tarikh akhir penting.</p>
+        <h1 id="countdownH1">Tarikh Penting</h1>
+        <p class="muted" id="countdownDesc">Jejak hari istimewa dan tarikh akhir penting.</p>
       </div>
       <div id="countdownList"></div>
     </section>
 
-    <!-- SETTINGS VIEW -->
     <section id="settings" class="view">
-      <div class="hero">
-        <h1>Tetapan</h1>
-      </div>
+      <div class="hero"><h1 id="settingsH1">Tetapan</h1></div>
       <div id="settingsBody"></div>
     </section>
   </main>
 </div>
 
-<!-- MOBILE NAVIGATION -->
-<nav class="mobilebar" aria-label="Mobile navigation">
-  <button data-view="capture">Faham</button>
-  <button data-view="today">Hari ini</button>
-  <button data-view="tasks">Tugasan</button>
-  <button data-view="countdown">Tarikh</button>
-  <button data-view="settings">Tetapan</button>
-</nav>
+<nav class="mobilebar" id="mobileNav" aria-label="Navigasi mudah alih"></nav>
 
 <script type="module" src="./app.js"></script>
 </body>

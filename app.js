@@ -2,6 +2,9 @@
 import { understand, toICS, nextOccurrence, VERSION } from './interpreter.js';
 import { store } from './store.js';
 import { t, setLanguage, getCurrentLanguage } from './i18n.js';
+import { ICON } from './icons.js';
+
+const icon = (name, cls = '') => `<span class="ic ${cls}">${ICON[name] || ''}</span>`;
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -388,34 +391,46 @@ function renderToday() {
 
 /* ---------- countdown view ---------- */
 
-const COUNTDOWN_COLORS = {
-  birthday: { bg: '#ec4899', light: '#f472b6' },
-  anniversary: { bg: '#ef4444', light: '#f87171' },
-  deadline: { bg: '#f59e0b', light: '#fbbf24' },
-  holiday: { bg: '#8b5cf6', light: '#a78bfa' },
-  event: { bg: '#06b6d4', light: '#22d3ee' },
-  other: { bg: '#6366f1', light: '#818cf8' }
-};
-
+/* Gradient palette tuned to Lavender / Mint / Violet / Black */
 const COUNTDOWN_GRADIENTS = [
-  'linear-gradient(135deg, #ff6b9d, #c44569)',
-  'linear-gradient(135deg, #f093fb, #f5576c)',
-  'linear-gradient(135deg, #4facfe, #00f2fe)',
-  'linear-gradient(135deg, #43e97b, #38f9d7)',
-  'linear-gradient(135deg, #fa709a, #fee140)',
-  'linear-gradient(135deg, #30cfd0, #330867)',
-  'linear-gradient(135deg, #a8edea, #fed6e3)',
-  'linear-gradient(135deg, #ff9a9e, #fecfef)',
-  'linear-gradient(135deg, #667eea, #764ba2)',
-  'linear-gradient(135deg, #f6d365, #fda085)',
-  'linear-gradient(135deg, #0a84ff, #5e5ce6)',
-  'linear-gradient(135deg, #1a1a2e, #16213e)'
+  'linear-gradient(135deg, #a78bfa 0%, #6ee7b7 100%)',       // lavender → mint
+  'linear-gradient(135deg, #8b5cf6 0%, #a78bfa 100%)',       // violet → lavender
+  'linear-gradient(135deg, #34d399 0%, #a78bfa 100%)',       // mint → lavender
+  'linear-gradient(135deg, #0a0812 0%, #8b5cf6 100%)',       // black → violet
+  'linear-gradient(135deg, #1a1628 0%, #34d399 100%)',       // black → mint
+  'linear-gradient(135deg, #c4b5fd 0%, #f0abfc 100%)',       // lavender → pink
+  'linear-gradient(135deg, #5b21b6 0%, #ec4899 100%)',       // deep violet → pink
+  'linear-gradient(135deg, #fef3c7 0%, #a78bfa 100%)',       // cream → lavender
+  'linear-gradient(135deg, #0ea5e9 0%, #a78bfa 100%)',       // sky → lavender
+  'linear-gradient(135deg, #fb7185 0%, #8b5cf6 100%)',       // coral → violet
+  'linear-gradient(135deg, #64748b 0%, #0a0812 100%)',       // slate → black
+  'linear-gradient(135deg, #6ee7b7 0%, #0a0812 100%)',       // mint → black
 ];
 
-const CAT_EMOJI = {
-  birthday: '🎂', anniversary: '💝', deadline: '📅',
-  holiday: '🎉', event: '📌', other: '⭐'
+const CAT_ICON = {
+  birthday: 'cake', anniversary: 'heart', deadline: 'flag',
+  holiday: 'gift', event: 'pin', other: 'star'
 };
+
+const SIZES = [
+  { id: 's', label: 'S' },
+  { id: 'm', label: 'M' },
+  { id: 'l', label: 'L' },
+  { id: 'xl', label: 'XL' }
+];
+
+/* 9 photo focal positions (grid) */
+const POSITIONS = [
+  { id: 'top-left', x: '0%', y: '0%' },
+  { id: 'top', x: '50%', y: '0%' },
+  { id: 'top-right', x: '100%', y: '0%' },
+  { id: 'left', x: '0%', y: '50%' },
+  { id: 'center', x: '50%', y: '50%' },
+  { id: 'right', x: '100%', y: '50%' },
+  { id: 'bottom-left', x: '0%', y: '100%' },
+  { id: 'bottom', x: '50%', y: '100%' },
+  { id: 'bottom-right', x: '100%', y: '100%' }
+];
 
 function timeRemaining(dateStr) {
   const target = new Date(dateStr + 'T00:00:00');
@@ -433,6 +448,7 @@ function renderCountdowns() {
   });
 
   let html = '';
+  const lang = getCurrentLanguage();
 
   if (countdowns.length) {
     html += '<div class="cd-list">';
@@ -441,48 +457,52 @@ function renderCountdowns() {
       const isToday = days === 0;
       const isOverdue = days < 0;
       const gradient = cd.gradient || COUNTDOWN_GRADIENTS[0];
-      const lang = getCurrentLanguage();
+      const size = cd.size || 'm';
 
       const dateStr = new Date(cd.date + 'T00:00:00').toLocaleDateString(lang === 'ms' ? 'ms-MY' : 'en-US', {
         day: 'numeric', month: 'short', year: 'numeric'
       });
 
-      let daysDisplay;
-      let timeDisplay = '';
-      let cardClass = '';
-
+      let daysDisplay, timeDisplay = '', cardClass = `size-${size} cd-size-${size}`;
       if (isToday) {
         daysDisplay = lang === 'ms' ? 'Hari Ini!' : 'Today!';
-        cardClass = 'today';
+        cardClass += ' today';
       } else if (isOverdue) {
         daysDisplay = `${Math.abs(days)} ${lang === 'ms' ? 'hari lepas' : 'days ago'}`;
-        cardClass = 'overdue';
+        cardClass += ' overdue';
       } else {
-        daysDisplay = `${days} ${lang === 'ms' ? (days === 1 ? 'hari' : 'hari') : (days === 1 ? 'day' : 'days')}`;
-        timeDisplay = `${hours} ${lang === 'ms' ? 'jam' : 'hrs'}, ${minutes} ${lang === 'ms' ? 'minit' : 'min'}`;
+        daysDisplay = `${days} ${lang === 'ms' ? 'hari' : (days === 1 ? 'day' : 'days')}`;
+        if (size !== 's') {
+          timeDisplay = `${hours} ${lang === 'ms' ? 'jam' : 'hrs'}, ${minutes} ${lang === 'ms' ? 'minit' : 'min'}`;
+        }
       }
 
+      const pos = cd.photoPos || 'center';
+      const zoom = cd.photoZoom || 100;
+      const posData = POSITIONS.find(p => p.id === pos) || POSITIONS[4];
       const bgStyle = cd.photo
-        ? `background-image: url('${esc(cd.photo)}');`
+        ? `background-image: url('${esc(cd.photo)}'); background-position: ${posData.x} ${posData.y}; background-size: ${zoom}% auto;`
         : '';
 
-      const gradientBg = !cd.photo
-        ? `<div class="cd-gradient-bg" style="background: ${gradient};"></div>`
-        : '';
+      const bg = cd.photo
+        ? `<div class="cd-bg" style="${bgStyle}"></div>`
+        : `<div class="cd-gradient-bg" style="background: ${gradient};"></div>`;
+
+      const catName = t(`countdown_category_${cd.category}`).replace(/^[^\s]+\s/, '');
 
       return `<div class="cd-card ${cardClass}" data-cd-id="${esc(cd.id)}">
-        ${cd.photo ? `<div class="cd-bg" style="${bgStyle}"></div>` : gradientBg}
+        ${bg}
         <div class="cd-overlay"></div>
         <div class="cd-actions">
-          <button class="cd-icon-btn" data-edit-cd="${esc(cd.id)}" title="${t('countdown_edit')}">✎</button>
-          <button class="cd-icon-btn danger" data-del-cd="${esc(cd.id)}" title="${t('countdown_delete')}">×</button>
+          <button class="cd-icon-btn" data-edit-cd="${esc(cd.id)}" aria-label="${t('countdown_edit')}">${icon('edit')}</button>
+          <button class="cd-icon-btn danger" data-del-cd="${esc(cd.id)}" aria-label="${t('countdown_delete')}">${icon('trash')}</button>
         </div>
         <div class="cd-content">
           <div>
             <h3 class="cd-title">${esc(cd.title)}</h3>
             <div class="cd-meta-badges">
-              ${cd.repeat ? `<span class="cd-badge repeating">${lang === 'ms' ? 'Berulang' : 'Repeating'}</span>` : ''}
-              <span class="cd-badge">${CAT_EMOJI[cd.category] || '⭐'} ${t(`countdown_category_${cd.category}`).replace(/^[^\s]+\s/, '')}</span>
+              ${cd.repeat ? `<span class="cd-badge repeating">${icon('repeat')} ${lang === 'ms' ? 'Berulang' : 'Repeating'}</span>` : ''}
+              <span class="cd-badge">${icon(CAT_ICON[cd.category] || 'star')} ${esc(catName)}</span>
             </div>
           </div>
           <div class="cd-bottom">
@@ -496,14 +516,12 @@ function renderCountdowns() {
     html += '</div>';
   } else {
     html += `<div class="empty-state">
-      <div class="empty-state-icon">📸</div>
+      <div class="empty-state-icon">${icon('countdown')}</div>
       <h3>${t('countdown_empty')}</h3>
     </div>`;
   }
 
-  html += `<button class="cd-add-btn" id="addCountdown">
-    <span style="font-size: 20px;">+</span> ${t('countdown_add')}
-  </button>`;
+  html += `<button class="cd-add-btn" id="addCountdown">${icon('plus', 'ic-lg')} ${t('countdown_add')}</button>`;
 
   $('#countdownList').innerHTML = html;
   bindCountdownEvents();
@@ -552,14 +570,20 @@ function bindCountdownEvents() {
   });
 }
 
-let modalState = { photo: null, gradient: null, category: 'birthday', repeat: false };
+let modalState = {
+  photo: null, gradient: null, category: 'birthday',
+  repeat: false, size: 'm', photoPos: 'center', photoZoom: 100
+};
 
 function openCountdownModal(cd) {
   modalState = {
     photo: cd?.photo || null,
     gradient: cd?.gradient || COUNTDOWN_GRADIENTS[0],
     category: cd?.category || 'birthday',
-    repeat: cd?.repeat || false
+    repeat: cd?.repeat || false,
+    size: cd?.size || 'm',
+    photoPos: cd?.photoPos || 'center',
+    photoZoom: cd?.photoZoom || 100
   };
 
   const lang = getCurrentLanguage();
@@ -569,10 +593,13 @@ function openCountdownModal(cd) {
   modal.className = 'cd-modal';
   modal.id = 'cdModal';
   modal.innerHTML = `
-    <div class="cd-form" onclick="event.stopPropagation()">
-      <div class="row between" style="align-items: center; margin-bottom: 16px;">
-        <h2 style="margin: 0;">${cd ? t('countdown_edit') : t('countdown_add')}</h2>
-        <button class="cd-icon-btn" id="closeCdModal" style="background: var(--panel-2); color: var(--ink);">×</button>
+    <div class="cd-form" id="cdFormInner">
+      <div class="cd-form-header">
+        <div>
+          <h2>${cd ? t('countdown_edit') : t('countdown_add')}</h2>
+          <p class="cd-form-sub">${lang === 'ms' ? 'Tetapkan tarikh istimewa anda' : 'Set up your important date'}</p>
+        </div>
+        <button class="cd-form-close" id="closeCdModal" aria-label="Close">${icon('close')}</button>
       </div>
 
       <div class="cd-preview" id="cdPreview"></div>
@@ -585,53 +612,77 @@ function openCountdownModal(cd) {
         <input type="date" id="cdDate" value="${cd ? esc(cd.date) : ''}">
       </label>
 
-      <label>${lang === 'ms' ? 'Foto Latar (Pilihan)' : 'Background Photo (Optional)'}
+      <label>${lang === 'ms' ? 'Saiz kad' : 'Card size'}
+        <div class="size-row">
+          ${SIZES.map(s => `<button type="button" class="size-btn ${s.id === modalState.size ? 'selected' : ''}" data-size="${s.id}">
+            <span class="size-preview"></span>${s.label}
+          </button>`).join('')}
+        </div>
+      </label>
+
+      <label>${lang === 'ms' ? 'Foto latar' : 'Background photo'}
         <label class="photo-upload" for="cdPhoto">
-          <div class="photo-upload-icon">📸</div>
-          <div id="photoLabel">${modalState.photo ? (lang === 'ms' ? '✓ Foto dipilih' : '✓ Photo selected') : (lang === 'ms' ? 'Tap untuk pilih foto' : 'Tap to choose photo')}</div>
+          ${icon('camera', 'ic-lg')}
+          <div id="photoLabel">${modalState.photo ? (lang === 'ms' ? '✓ Foto dipilih · tap untuk tukar' : '✓ Photo selected · tap to change') : (lang === 'ms' ? 'Tap untuk pilih foto' : 'Tap to choose photo')}</div>
           <input type="file" id="cdPhoto" accept="image/*">
         </label>
       </label>
 
-      ${modalState.photo ? '' : `
-      <label>${lang === 'ms' ? 'Atau Pilih Warna' : 'Or Choose Color'}
+      <div id="photoTools" style="${modalState.photo ? '' : 'display:none'}">
+        <div class="photo-tools">
+          <h4>${lang === 'ms' ? 'Kedudukan foto' : 'Photo position'}</h4>
+          <div class="position-grid" id="posGrid">
+            ${POSITIONS.map(p => `<button type="button" class="pos-btn ${p.id === modalState.photoPos ? 'selected' : ''}" data-pos="${p.id}" aria-label="${p.id}"><span class="dot"></span></button>`).join('')}
+          </div>
+          <div class="zoom-row">
+            <label>ZOOM</label>
+            <input type="range" id="zoomRange" min="100" max="250" step="5" value="${modalState.photoZoom}">
+            <span id="zoomVal" style="font-size:12px;color:var(--muted);min-width:36px;text-align:right">${modalState.photoZoom}%</span>
+          </div>
+          <button type="button" class="btn ghost sm" id="removePhoto" style="margin-top:12px;width:100%;justify-content:center">${icon('trash')} ${lang === 'ms' ? 'Buang foto' : 'Remove photo'}</button>
+        </div>
+      </div>
+
+      <label id="gradientLabel" style="${modalState.photo ? 'display:none' : ''}">${lang === 'ms' ? 'Atau pilih warna' : 'Or choose a color'}
         <div class="gradient-grid" id="gradientGrid">
-          ${COUNTDOWN_GRADIENTS.map((g, i) => `<button type="button" class="gradient-btn ${g === modalState.gradient ? 'selected' : ''}" data-gradient="${esc(g)}" style="background: ${g};"></button>`).join('')}
+          ${COUNTDOWN_GRADIENTS.map(g => `<button type="button" class="gradient-btn ${g === modalState.gradient ? 'selected' : ''}" data-gradient="${esc(g)}" style="background:${g}" aria-label="gradient"></button>`).join('')}
         </div>
       </label>
-      `}
 
       <label>${t('countdown_category_label')}
         <div class="category-grid">
-          ${categories.map((cat) => `
+          ${categories.map(cat => `
             <button type="button" class="category-btn ${cat === modalState.category ? 'selected' : ''}" data-category="${cat}">
-              <span class="category-btn-emoji">${CAT_EMOJI[cat]}</span>
-              ${t(`countdown_category_${cat}`).replace(/^[^\s]+\s/, '')}
+              ${icon(CAT_ICON[cat])}
+              <span>${esc(t(`countdown_category_${cat}`).replace(/^[^\s]+\s/, ''))}</span>
             </button>
           `).join('')}
         </div>
       </label>
 
       <div class="toggle-row">
-        <label for="cdRepeat">${t('countdown_repeat_label')}</label>
-        <div class="toggle-switch ${modalState.repeat ? 'on' : ''}" id="cdRepeatToggle"></div>
+        <div class="toggle-row-text">
+          <span class="toggle-row-label">${t('countdown_repeat_label')}</span>
+          <span class="toggle-row-hint">${lang === 'ms' ? 'Sambung setiap tahun secara automatik' : 'Automatically repeat every year'}</span>
+        </div>
+        <button class="toggle-switch ${modalState.repeat ? 'on' : ''}" id="cdRepeatToggle" role="switch" aria-checked="${modalState.repeat}"></button>
       </div>
 
-      <div class="actions" style="margin-top: 24px;">
-        <button class="btn ghost" id="cancelCdModal" style="flex: 1;">${t('countdown_cancel')}</button>
-        <button class="btn primary" id="saveCdModal" style="flex: 2;">${t('countdown_save')}</button>
+      <div class="cd-form-actions">
+        <button class="btn ghost" id="cancelCdModal">${t('countdown_cancel')}</button>
+        <button class="btn primary" id="saveCdModal">${icon('check')} ${t('countdown_save')}</button>
       </div>
     </div>
   `;
 
   document.body.appendChild(modal);
+  $('#cdFormInner').onclick = (e) => e.stopPropagation();
   modal.onclick = closeCountdownModal;
 
   const updatePreview = () => {
     const title = $('#cdTitle').value || (lang === 'ms' ? 'Hari Jadi Isteri' : 'Wife Birthday');
     const date = $('#cdDate').value;
-    let daysDisplay = '81';
-    let timeDisplay = '9 hrs, 2 min';
+    let daysDisplay = '81', timeDisplay = '9 hrs, 2 min';
 
     if (date) {
       const { days, hours, minutes } = timeRemaining(date);
@@ -640,9 +691,10 @@ function openCountdownModal(cd) {
       else { daysDisplay = `${days} ${lang === 'ms' ? 'hari' : 'days'}`; timeDisplay = `${hours} ${lang === 'ms' ? 'jam' : 'hrs'}, ${minutes} ${lang === 'ms' ? 'minit' : 'min'}`; }
     }
 
+    const pos = POSITIONS.find(p => p.id === modalState.photoPos) || POSITIONS[4];
     const bgHtml = modalState.photo
-      ? `<div class="cd-bg" style="background-image: url('${modalState.photo}');"></div>`
-      : `<div class="cd-gradient-bg" style="background: ${modalState.gradient};"></div>`;
+      ? `<div class="cd-bg" style="background-image:url('${modalState.photo}');background-position:${pos.x} ${pos.y};background-size:${modalState.photoZoom}% auto"></div>`
+      : `<div class="cd-gradient-bg" style="background:${modalState.gradient}"></div>`;
 
     $('#cdPreview').innerHTML = `
       ${bgHtml}
@@ -651,7 +703,8 @@ function openCountdownModal(cd) {
         <div>
           <h3 class="cd-title">${esc(title)}</h3>
           <div class="cd-meta-badges">
-            ${modalState.repeat ? `<span class="cd-badge repeating">${lang === 'ms' ? 'Berulang' : 'Repeating'}</span>` : ''}
+            ${modalState.repeat ? `<span class="cd-badge repeating">${icon('repeat')} ${lang === 'ms' ? 'Berulang' : 'Repeating'}</span>` : ''}
+            <span class="cd-badge">${icon(CAT_ICON[modalState.category])} ${esc(t(`countdown_category_${modalState.category}`).replace(/^[^\s]+\s/, ''))}</span>
           </div>
         </div>
         <div class="cd-bottom">
@@ -670,56 +723,87 @@ function openCountdownModal(cd) {
   $('#cdPhoto').addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      toast(lang === 'ms' ? 'Foto terlalu besar. Max 2MB.' : 'Photo too large. Max 2MB.');
+    if (file.size > 5 * 1024 * 1024) {
+      toast(lang === 'ms' ? 'Foto terlalu besar. Max 5MB.' : 'Photo too large. Max 5MB.');
       return;
     }
     const reader = new FileReader();
     reader.onload = (ev) => {
-      // Compress via canvas
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const maxDim = 800;
+        const maxDim = 1000;
         let w = img.width, h = img.height;
         if (w > h && w > maxDim) { h = h * maxDim / w; w = maxDim; }
         else if (h > maxDim) { w = w * maxDim / h; h = maxDim; }
         canvas.width = w; canvas.height = h;
         canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        modalState.photo = canvas.toDataURL('image/jpeg', 0.75);
-        $('#photoLabel').textContent = lang === 'ms' ? '✓ Foto dipilih' : '✓ Photo selected';
+        modalState.photo = canvas.toDataURL('image/jpeg', 0.78);
+        $('#photoLabel').textContent = lang === 'ms' ? '✓ Foto dipilih · tap untuk tukar' : '✓ Photo selected · tap to change';
+        $('#photoTools').style.display = '';
+        $('#gradientLabel').style.display = 'none';
         updatePreview();
-        // Hide gradient picker if photo chosen
-        const gg = $('#gradientGrid');
-        if (gg) gg.closest('label').style.display = 'none';
       };
       img.src = ev.target.result;
     };
     reader.readAsDataURL(file);
   });
 
-  $$('#gradientGrid .gradient-btn').forEach((btn) => {
+  $('#removePhoto').onclick = () => {
+    modalState.photo = null;
+    $('#photoLabel').textContent = lang === 'ms' ? 'Tap untuk pilih foto' : 'Tap to choose photo';
+    $('#photoTools').style.display = 'none';
+    $('#gradientLabel').style.display = '';
+    $('#cdPhoto').value = '';
+    updatePreview();
+  };
+
+  $$('#posGrid .pos-btn').forEach(btn => {
     btn.onclick = () => {
-      modalState.gradient = btn.dataset.gradient;
-      modalState.photo = null;
-      $$('#gradientGrid .gradient-btn').forEach(b => b.classList.remove('selected'));
+      modalState.photoPos = btn.dataset.pos;
+      $$('#posGrid .pos-btn').forEach(b => b.classList.remove('selected'));
       btn.classList.add('selected');
-      $('#photoLabel').textContent = lang === 'ms' ? 'Tap untuk pilih foto' : 'Tap to choose photo';
       updatePreview();
     };
   });
 
-  $$('.category-btn').forEach((btn) => {
+  $('#zoomRange').addEventListener('input', (e) => {
+    modalState.photoZoom = Number(e.target.value);
+    $('#zoomVal').textContent = `${modalState.photoZoom}%`;
+    updatePreview();
+  });
+
+  $$('#gradientGrid .gradient-btn').forEach(btn => {
+    btn.onclick = () => {
+      modalState.gradient = btn.dataset.gradient;
+      $$('#gradientGrid .gradient-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      updatePreview();
+    };
+  });
+
+  $$('.size-btn').forEach(btn => {
+    btn.onclick = () => {
+      modalState.size = btn.dataset.size;
+      $$('.size-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+    };
+  });
+
+  $$('.category-btn').forEach(btn => {
     btn.onclick = () => {
       modalState.category = btn.dataset.category;
       $$('.category-btn').forEach(b => b.classList.remove('selected'));
       btn.classList.add('selected');
+      updatePreview();
     };
   });
 
   $('#cdRepeatToggle').onclick = () => {
     modalState.repeat = !modalState.repeat;
-    $('#cdRepeatToggle').classList.toggle('on', modalState.repeat);
+    const sw = $('#cdRepeatToggle');
+    sw.classList.toggle('on', modalState.repeat);
+    sw.setAttribute('aria-checked', String(modalState.repeat));
     updatePreview();
   };
 
@@ -747,7 +831,10 @@ function saveCountdownForm() {
     title, date,
     category: modalState.category,
     repeat: modalState.repeat,
+    size: modalState.size,
     photo: modalState.photo || null,
+    photoPos: modalState.photoPos,
+    photoZoom: modalState.photoZoom,
     gradient: modalState.photo ? null : modalState.gradient
   };
 
@@ -765,58 +852,120 @@ function saveCountdownForm() {
 
 function renderSettings() {
   const s = store.settings;
-  const themeOptions = [
-    ['auto', t('settings_theme_auto')],
-    ['light', t('settings_theme_light')],
-    ['dark', t('settings_theme_dark')]
-  ];
+  const lang = getCurrentLanguage();
 
   $('#settingsBody').innerHTML = `
-    <div class="card">
-      <h3>${t('settings_language')}</h3>
-      <div class="fields">
-        <label>
-          <select id="langSelect">
-            <option value="ms" ${s.language === 'ms' ? 'selected' : ''}>${t('settings_language_ms')}</option>
-            <option value="en" ${s.language === 'en' ? 'selected' : ''}>${t('settings_language_en')}</option>
-          </select>
-        </label>
+    <div class="settings-section">
+      <h3>${lang === 'ms' ? 'Keutamaan' : 'Preferences'}</h3>
+      <div class="settings-group">
+        <div class="settings-row">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('globe')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${t('settings_language')}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Bahasa antara muka' : 'Interface language'}</p>
+            </div>
+          </div>
+          <div class="settings-row-right">
+            <select id="langSelect">
+              <option value="ms" ${s.language === 'ms' ? 'selected' : ''}>Bahasa Melayu</option>
+              <option value="en" ${s.language === 'en' ? 'selected' : ''}>English</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('moon')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${t('settings_theme')}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Rupa aplikasi' : 'App appearance'}</p>
+            </div>
+          </div>
+          <div class="settings-row-right">
+            <select id="themeSelect">
+              <option value="auto" ${s.theme === 'auto' ? 'selected' : ''}>${lang === 'ms' ? 'Automatik' : 'Auto'}</option>
+              <option value="light" ${s.theme === 'light' ? 'selected' : ''}>${lang === 'ms' ? 'Cerah' : 'Light'}</option>
+              <option value="dark" ${s.theme === 'dark' ? 'selected' : ''}>${lang === 'ms' ? 'Gelap' : 'Dark'}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('user')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${t('settings_name')}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Untuk sapaan dalam aplikasi' : 'For in-app greetings'}</p>
+            </div>
+          </div>
+          <div class="settings-row-right">
+            <input type="text" id="nameInput" value="${esc(s.name || '')}" placeholder="${t('settings_name_placeholder')}">
+          </div>
+        </div>
       </div>
     </div>
 
-    <div class="card">
-      <h3>${t('settings_theme')}</h3>
-      <div class="fields">
-        <label>
-          <select id="themeSelect">
-            ${themeOptions.map(([val, label]) => `<option value="${val}" ${s.theme === val ? 'selected' : ''}>${label}</option>`).join('')}
-          </select>
-        </label>
+    <div class="settings-section">
+      <h3>${lang === 'ms' ? 'Data' : 'Data'}</h3>
+      <div class="settings-group">
+        <div class="settings-row" id="backupRow" style="cursor:pointer">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('download')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${t('settings_backup')}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Muat turun fail .json' : 'Download .json file'}</p>
+            </div>
+          </div>
+          <div class="settings-row-right muted">${icon('download', 'ic-sm')}</div>
+        </div>
+
+        <div class="settings-row" id="restoreRow" style="cursor:pointer">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('upload')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${t('settings_restore')}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Pulihkan dari sandaran' : 'Restore from backup'}</p>
+            </div>
+          </div>
+          <div class="settings-row-right muted">${icon('upload', 'ic-sm')}</div>
+        </div>
+
+        <div class="settings-row" id="clearDoneRow" style="cursor:pointer">
+          <div class="settings-row-left">
+            <div class="settings-row-icon" style="background:rgba(251,113,133,0.12);color:var(--bad)">${icon('trash')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title" style="color:var(--bad)">${t('settings_clear_done')}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Padam tugasan yang sudah siap' : 'Delete completed tasks'}</p>
+            </div>
+          </div>
+        </div>
       </div>
+      <input type="file" id="restoreFile" accept=".json" style="display:none">
     </div>
 
-    <div class="card">
-      <h3>${t('settings_name')}</h3>
-      <div class="fields">
-        <label>
-          <input type="text" id="nameInput" value="${esc(s.name || '')}" placeholder="${t('settings_name_placeholder')}">
-        </label>
+    <div class="settings-section">
+      <h3>${lang === 'ms' ? 'Tentang' : 'About'}</h3>
+      <div class="settings-group">
+        <div class="settings-row">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('info')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${t('settings_version')}</p>
+              <p class="settings-row-sub">Nemu ${VERSION}</p>
+            </div>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('database')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${lang === 'ms' ? 'Privasi' : 'Privacy'}</p>
+              <p class="settings-row-sub">${t('settings_privacy')}</p>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
-
-    <div class="card">
-      <h3>${t('settings_data')}</h3>
-      <div class="actions">
-        <button class="btn ghost" id="backupBtn">📥 ${t('settings_backup')}</button>
-        <button class="btn ghost" id="restoreBtn">📤 ${t('settings_restore')}</button>
-        <button class="btn danger" id="clearDoneBtn">${t('settings_clear_done')}</button>
-      </div>
-      <input type="file" id="restoreFile" accept=".json" style="display: none;">
-    </div>
-
-    <div class="card">
-      <p class="muted sm">${t('settings_privacy')}</p>
-      <p class="muted sm">${t('settings_version')}: ${VERSION}</p>
     </div>`;
 
   bindSettingsEvents();
@@ -840,7 +989,7 @@ function bindSettingsEvents() {
     store.saveSettings({ name: e.target.value.trim() });
   });
 
-  $('#backupBtn')?.addEventListener('click', () => {
+  $('#backupRow')?.addEventListener('click', () => {
     const data = store.snapshot();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -852,7 +1001,7 @@ function bindSettingsEvents() {
     toast(t('toast_backup_downloaded'));
   });
 
-  $('#restoreBtn')?.addEventListener('click', () => {
+  $('#restoreRow')?.addEventListener('click', () => {
     $('#restoreFile').click();
   });
 
@@ -873,7 +1022,7 @@ function bindSettingsEvents() {
     reader.readAsText(file);
   });
 
-  $('#clearDoneBtn')?.addEventListener('click', () => {
+  $('#clearDoneRow')?.addEventListener('click', () => {
     if (confirm(getCurrentLanguage() === 'ms' ? 'Padam semua tugasan siap?' : 'Clear all completed tasks?')) {
       store.clearDone();
       toast(t('toast_cleared'));
@@ -884,12 +1033,20 @@ function bindSettingsEvents() {
 /* ---------- navigation ---------- */
 
 const VIEWS = {
-  capture: { render: renderCapture, title: 'nav_capture' },
-  today: { render: renderToday, title: 'nav_today' },
-  tasks: { render: renderTasks, title: 'nav_tasks' },
-  countdown: { render: renderCountdowns, title: 'nav_countdown' },
-  settings: { render: renderSettings, title: 'nav_settings' }
+  capture: { render: renderCapture, title: 'nav_capture', icon: 'capture' },
+  today: { render: renderToday, title: 'nav_today', icon: 'today' },
+  tasks: { render: renderTasks, title: 'nav_tasks', icon: 'tasks' },
+  countdown: { render: renderCountdowns, title: 'nav_countdown', icon: 'countdown' },
+  settings: { render: renderSettings, title: 'nav_settings', icon: 'settings' }
 };
+
+function buildNav() {
+  const keys = Object.keys(VIEWS);
+  const side = $('#sideNav');
+  const mob = $('#mobileNav');
+  if (side) side.innerHTML = keys.map(k => `<button data-view="${k}">${icon(VIEWS[k].icon)}<span>${t(VIEWS[k].title)}</span></button>`).join('');
+  if (mob) mob.innerHTML = keys.map(k => `<button data-view="${k}">${icon(VIEWS[k].icon, 'ic-lg')}<span>${t(VIEWS[k].title)}</span></button>`).join('');
+}
 
 function switchView(newView) {
   view = newView;
@@ -923,102 +1080,60 @@ function refreshUI() {
 }
 
 function updateStaticText() {
-  // Update page title
-  const title = $('#pageTitle');
-  if (title) title.textContent = t(VIEWS[view].title);
+  const set = (sel, prop, val) => { const el = $(sel); if (el) el[prop] = val; };
 
-  // Capture view - use safer selectors
-  const captureSection = $('#capture');
-  if (captureSection) {
-    const h1 = captureSection.querySelector('h1');
-    if (h1) h1.innerHTML = `${t('capture_title')}<br><span class="accent">${t('capture_subtitle')}</span>`;
+  set('#pageTitle', 'textContent', t(VIEWS[view].title));
+  set('#captureH1', 'innerHTML', `${t('capture_title')}<br><span class="accent">${t('capture_subtitle')}</span>`);
+  set('#captureDesc', 'textContent', t('capture_desc'));
+  set('#captureLabel', 'textContent', t('capture_label'));
+  set('#input', 'placeholder', t('capture_placeholder'));
+  set('#clear', 'innerHTML', `${icon('close')} ${t('capture_clear')}`);
+  set('#understand', 'innerHTML', `${icon('sparkles')} ${t('capture_understand')}`);
 
-    const heroP = captureSection.querySelector('.hero p');
-    if (heroP) heroP.textContent = t('capture_desc');
+  set('#todayH1', 'textContent', t('today_title'));
+  set('#todayDesc', 'textContent', t('today_subtitle'));
+  set('#tasksH1', 'textContent', t('tasks_title'));
+  set('#countdownH1', 'textContent', t('countdown_title'));
+  set('#countdownDesc', 'textContent', t('countdown_subtitle'));
+  set('#settingsH1', 'textContent', t('settings_title'));
 
-    const labelB = captureSection.querySelector('label[for="input"] b');
-    if (labelB) labelB.textContent = t('capture_label');
+  // Search / filter labels
+  const sl = $('#searchLabel');
+  if (sl) {
+    sl.childNodes[0].nodeValue = t('tasks_search');
+    const si = $('#search');
+    if (si) si.placeholder = t('tasks_search_placeholder');
   }
-
-  const input = $('#input');
-  if (input) input.placeholder = t('capture_placeholder');
-
-  const clearBtn = $('#clear');
-  if (clearBtn) clearBtn.textContent = t('capture_clear');
-
-  const understandBtn = $('#understand');
-  if (understandBtn) understandBtn.textContent = t('capture_understand');
-
-  // Sample buttons
-  $$('[data-sample]').forEach((btn) => {
-    btn.textContent = t(`sample_${btn.dataset.sample}`);
-  });
-
-  // Today view
-  const todaySection = $('#today');
-  if (todaySection) {
-    const h1 = todaySection.querySelector('h1');
-    if (h1) h1.textContent = t('today_title');
-
-    const heroP = todaySection.querySelector('.hero p');
-    if (heroP) heroP.textContent = t('today_subtitle');
-  }
-
-  // Tasks view
-  const tasksSection = $('#tasks');
-  if (tasksSection) {
-    const h1 = tasksSection.querySelector('h1');
-    if (h1) h1.textContent = t('tasks_title');
-  }
-
-  const searchInput = $('#search');
-  if (searchInput) {
-    const label = searchInput.closest('label');
-    if (label) {
-      const textNode = Array.from(label.childNodes).find(n => n.nodeType === 3);
-      if (textNode) textNode.textContent = t('tasks_search');
-    }
-    searchInput.placeholder = t('tasks_search_placeholder');
-  }
-
+  const fl = $('#filterLabel');
+  if (fl) fl.childNodes[0].nodeValue = t('tasks_filter');
   const filterSelect = $('#filter');
   if (filterSelect) {
-    const label = filterSelect.closest('label');
-    if (label) {
-      const textNode = Array.from(label.childNodes).find(n => n.nodeType === 3);
-      if (textNode) textNode.textContent = t('tasks_filter');
-    }
-    const opts = filterSelect.options;
-    if (opts[0]) opts[0].textContent = t('tasks_filter_open');
-    if (opts[1]) opts[1].textContent = t('tasks_filter_done');
-    if (opts[2]) opts[2].textContent = t('tasks_filter_all');
+    filterSelect.options[0].textContent = t('tasks_filter_open');
+    filterSelect.options[1].textContent = t('tasks_filter_done');
+    filterSelect.options[2].textContent = t('tasks_filter_all');
   }
 
-  // Countdown view
-  const countdownSection = $('#countdown');
-  if (countdownSection) {
-    const h1 = countdownSection.querySelector('h1');
-    if (h1) h1.textContent = t('countdown_title');
-
-    const heroP = countdownSection.querySelector('.hero p');
-    if (heroP) heroP.textContent = t('countdown_subtitle');
+  // Sample buttons
+  const sb = $('#sampleBtns');
+  if (sb) {
+    sb.innerHTML = ['sales','roles','simple','vague','malay'].map(s =>
+      `<button class="btn ghost sm" data-sample="${s}">${t(`sample_${s}`)}</button>`
+    ).join('');
+    $$('[data-sample]').forEach(btn => {
+      btn.onclick = () => { const input = $('#input'); if (input) input.value = SAMPLES[btn.dataset.sample]; };
+    });
   }
-
-  // Settings view
-  const settingsSection = $('#settings');
-  if (settingsSection) {
-    const h1 = settingsSection.querySelector('h1');
-    if (h1) h1.textContent = t('settings_title');
-  }
-
-  // Nav buttons
-  $$('[data-view]').forEach((btn) => {
-    btn.textContent = t(`nav_${btn.dataset.view}`);
-  });
 
   // Status pill
-  const pill = document.querySelector('.pill.ok');
-  if (pill) pill.textContent = t('status_offline_ready');
+  const pill = $('#statusPill');
+  if (pill) pill.innerHTML = `${icon('check')} ${t('status_offline_ready')}`;
+
+  // Build navigation with icons
+  buildNav();
+  $$('[data-view]').forEach((btn) => { btn.onclick = () => switchView(btn.dataset.view); });
+
+  // Re-apply active class after rebuild
+  $$(`[data-view="${view}"]`).forEach(b => b.classList.add('active'));
 }
 
 /* ---------- init ---------- */
@@ -1032,12 +1147,7 @@ function init() {
   // Update static text
   updateStaticText();
 
-  // Navigation
-  $$('[data-view]').forEach((btn) => {
-    btn.onclick = () => switchView(btn.dataset.view);
-  });
-
-  // Capture view
+  // Capture view (nav + sample buttons already bound via updateStaticText)
   $('#understand').onclick = () => {
     const text = $('#input').value.trim();
     if (!text) {
@@ -1053,12 +1163,6 @@ function init() {
     preview = null;
     renderPreview();
   };
-
-  $$('[data-sample]').forEach((btn) => {
-    btn.onclick = () => {
-      $('#input').value = SAMPLES[btn.dataset.sample];
-    };
-  });
 
   // Keyboard shortcut
   $('#input').addEventListener('keydown', (e) => {

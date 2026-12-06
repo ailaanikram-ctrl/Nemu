@@ -5,7 +5,7 @@
    Cache-first menyebabkan pengguna terperangkap dengan versi lama,
    dan campuran index.html baru + app.js lama akan merosakkan aplikasi. */
 
-const CACHE = 'nemu-v4';
+const CACHE = 'nemu-v5';
 const SHELL = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const SHELL = [
   './interpreter.js',
   './store.js',
   './i18n.js',
+  './icons.js',
   './manifest.webmanifest',
   './icon.svg',
 ];
