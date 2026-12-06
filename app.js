@@ -10,7 +10,6 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 let view = 'capture';
 let preview = null;
 let editingCountdown = null;
-let countdownFormOpen = false;
 
 /* ---------- utilities ---------- */
 
@@ -398,72 +397,113 @@ const COUNTDOWN_COLORS = {
   other: { bg: '#6366f1', light: '#818cf8' }
 };
 
+const COUNTDOWN_GRADIENTS = [
+  'linear-gradient(135deg, #ff6b9d, #c44569)',
+  'linear-gradient(135deg, #f093fb, #f5576c)',
+  'linear-gradient(135deg, #4facfe, #00f2fe)',
+  'linear-gradient(135deg, #43e97b, #38f9d7)',
+  'linear-gradient(135deg, #fa709a, #fee140)',
+  'linear-gradient(135deg, #30cfd0, #330867)',
+  'linear-gradient(135deg, #a8edea, #fed6e3)',
+  'linear-gradient(135deg, #ff9a9e, #fecfef)',
+  'linear-gradient(135deg, #667eea, #764ba2)',
+  'linear-gradient(135deg, #f6d365, #fda085)',
+  'linear-gradient(135deg, #0a84ff, #5e5ce6)',
+  'linear-gradient(135deg, #1a1a2e, #16213e)'
+];
+
+const CAT_EMOJI = {
+  birthday: '🎂', anniversary: '💝', deadline: '📅',
+  holiday: '🎉', event: '📌', other: '⭐'
+};
+
+function timeRemaining(dateStr) {
+  const target = new Date(dateStr + 'T00:00:00');
+  const now = new Date();
+  const diffMs = target - now;
+  const days = Math.floor(diffMs / 86400000);
+  const hours = Math.floor((diffMs % 86400000) / 3600000);
+  const minutes = Math.floor((diffMs % 3600000) / 60000);
+  return { days, hours, minutes, totalMs: diffMs };
+}
+
 function renderCountdowns() {
   const countdowns = store.countdowns.slice().sort((a, b) => {
-    const daysA = daysBetween(new Date(), a.date);
-    const daysB = daysBetween(new Date(), b.date);
-    return daysA - daysB;
+    return daysBetween(new Date(), a.date) - daysBetween(new Date(), b.date);
   });
 
-  let html = countdownFormOpen ? countdownFormHTML(editingCountdown) : '';
+  let html = '';
 
   if (countdowns.length) {
+    html += '<div class="cd-list">';
     html += countdowns.map((cd) => {
-      const days = daysBetween(new Date(), cd.date);
+      const { days, hours, minutes } = timeRemaining(cd.date);
       const isToday = days === 0;
       const isOverdue = days < 0;
-      const colors = COUNTDOWN_COLORS[cd.category] || COUNTDOWN_COLORS.other;
+      const gradient = cd.gradient || COUNTDOWN_GRADIENTS[0];
+      const lang = getCurrentLanguage();
 
-      let daysLabel;
-      if (isToday) {
-        daysLabel = `<div class="countdown-number today">
-          <div class="days">${t('countdown_today')}</div>
-        </div>`;
-      } else if (isOverdue) {
-        daysLabel = `<div class="countdown-number overdue">
-          <div class="days">${Math.abs(days)}</div>
-          <div class="label">${t('countdown_overdue')}</div>
-        </div>`;
-      } else {
-        daysLabel = `<div class="countdown-number" style="background: linear-gradient(135deg, ${colors.bg}, ${colors.light});">
-          <div class="days">${days}</div>
-          <div class="label">${t('countdown_days_before')}</div>
-        </div>`;
-      }
-
-      const dateStr = new Date(cd.date).toLocaleDateString(getCurrentLanguage() === 'ms' ? 'ms-MY' : 'en-US', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
+      const dateStr = new Date(cd.date + 'T00:00:00').toLocaleDateString(lang === 'ms' ? 'ms-MY' : 'en-US', {
+        day: 'numeric', month: 'short', year: 'numeric'
       });
 
-      return `<div class="countdown-card" style="--accent-color: ${colors.bg}; --accent-color-light: ${colors.light};">
-        ${daysLabel}
-        <div class="countdown-info">
-          <h3>${esc(cd.title)}</h3>
-          <div class="countdown-meta">
-            <span class="tag">${cd.category === 'birthday' ? '🎂' : cd.category === 'anniversary' ? '💝' : cd.category === 'deadline' ? '📅' : cd.category === 'holiday' ? '🎉' : cd.category === 'event' ? '📌' : '⭐'} ${t(`countdown_category_${cd.category}`)}</span>
-            <span class="muted sm">${dateStr}</span>
-            ${cd.repeat ? `<span class="tag">🔄 ${t('countdown_repeat_label')}</span>` : ''}
-          </div>
+      let daysDisplay;
+      let timeDisplay = '';
+      let cardClass = '';
+
+      if (isToday) {
+        daysDisplay = lang === 'ms' ? 'Hari Ini!' : 'Today!';
+        cardClass = 'today';
+      } else if (isOverdue) {
+        daysDisplay = `${Math.abs(days)} ${lang === 'ms' ? 'hari lepas' : 'days ago'}`;
+        cardClass = 'overdue';
+      } else {
+        daysDisplay = `${days} ${lang === 'ms' ? (days === 1 ? 'hari' : 'hari') : (days === 1 ? 'day' : 'days')}`;
+        timeDisplay = `${hours} ${lang === 'ms' ? 'jam' : 'hrs'}, ${minutes} ${lang === 'ms' ? 'minit' : 'min'}`;
+      }
+
+      const bgStyle = cd.photo
+        ? `background-image: url('${esc(cd.photo)}');`
+        : '';
+
+      const gradientBg = !cd.photo
+        ? `<div class="cd-gradient-bg" style="background: ${gradient};"></div>`
+        : '';
+
+      return `<div class="cd-card ${cardClass}" data-cd-id="${esc(cd.id)}">
+        ${cd.photo ? `<div class="cd-bg" style="${bgStyle}"></div>` : gradientBg}
+        <div class="cd-overlay"></div>
+        <div class="cd-actions">
+          <button class="cd-icon-btn" data-edit-cd="${esc(cd.id)}" title="${t('countdown_edit')}">✎</button>
+          <button class="cd-icon-btn danger" data-del-cd="${esc(cd.id)}" title="${t('countdown_delete')}">×</button>
         </div>
-        <div class="actions sm" style="margin-left: auto;">
-          <button class="btn ghost sm" data-edit-cd="${cd.id}">${t('countdown_edit')}</button>
-          <button class="btn danger sm" data-del-cd="${cd.id}">${t('countdown_delete')}</button>
+        <div class="cd-content">
+          <div>
+            <h3 class="cd-title">${esc(cd.title)}</h3>
+            <div class="cd-meta-badges">
+              ${cd.repeat ? `<span class="cd-badge repeating">${lang === 'ms' ? 'Berulang' : 'Repeating'}</span>` : ''}
+              <span class="cd-badge">${CAT_EMOJI[cd.category] || '⭐'} ${t(`countdown_category_${cd.category}`).replace(/^[^\s]+\s/, '')}</span>
+            </div>
+          </div>
+          <div class="cd-bottom">
+            <div class="cd-days">${daysDisplay}</div>
+            ${timeDisplay ? `<div class="cd-time">${timeDisplay}</div>` : ''}
+            <div class="cd-date-text">${dateStr}${cd.repeat ? (lang === 'ms' ? ' · Setiap tahun' : ' · Every year') : ''}</div>
+          </div>
         </div>
       </div>`;
     }).join('');
-  } else if (!countdownFormOpen) {
+    html += '</div>';
+  } else {
     html += `<div class="empty-state">
-      <div class="empty-state-icon">📅</div>
+      <div class="empty-state-icon">📸</div>
       <h3>${t('countdown_empty')}</h3>
     </div>`;
   }
 
-  if (!countdownFormOpen) {
-    html += `<button class="btn primary" id="addCountdown" style="margin-top: var(--space-lg);">+ ${t('countdown_add')}</button>`;
-  }
+  html += `<button class="cd-add-btn" id="addCountdown">
+    <span style="font-size: 20px;">+</span> ${t('countdown_add')}
+  </button>`;
 
   $('#countdownList').innerHTML = html;
   bindCountdownEvents();
@@ -471,92 +511,248 @@ function renderCountdowns() {
 
 function bindCountdownEvents() {
   const addBtn = $('#addCountdown');
-  if (addBtn) addBtn.onclick = () => {
+  if (addBtn) addBtn.onclick = (e) => {
+    e.stopPropagation();
     editingCountdown = null;
-    countdownFormOpen = true;
-    renderCountdowns();
-  };
-
-  const saveBtn = $('#saveCdForm');
-  if (saveBtn) saveBtn.onclick = saveCountdownForm;
-
-  const cancelBtn = $('#cancelCdForm');
-  if (cancelBtn) cancelBtn.onclick = () => {
-    countdownFormOpen = false;
-    editingCountdown = null;
-    renderCountdowns();
+    openCountdownModal(null);
   };
 
   $$('[data-edit-cd]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       const cd = store.countdowns.find((c) => c.id === btn.dataset.editCd);
       if (cd) {
         editingCountdown = cd;
-        countdownFormOpen = true;
-        renderCountdowns();
+        openCountdownModal(cd);
       }
     };
   });
 
   $$('[data-del-cd]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
       if (confirm(getCurrentLanguage() === 'ms' ? 'Padam tarikh penting ini?' : 'Delete this important date?')) {
         store.removeCountdown(btn.dataset.delCd);
         toast(t('toast_deleted'));
       }
     };
   });
+
+  // Click card to edit
+  $$('.cd-card').forEach((card) => {
+    card.onclick = (e) => {
+      if (e.target.closest('.cd-actions')) return;
+      const id = card.dataset.cdId;
+      const cd = store.countdowns.find((c) => c.id === id);
+      if (cd) {
+        editingCountdown = cd;
+        openCountdownModal(cd);
+      }
+    };
+  });
 }
 
-/** Borang countdown ialah bahagian hasil render, bukan elemen tampalan.
-    Ini penting: menyimpan countdown mencetuskan render semula, jadi borang
-    yang ditampal di luar render akan hilang di bawah kaki pengendali sendiri. */
-function countdownFormHTML(cd = null) {
+let modalState = { photo: null, gradient: null, category: 'birthday', repeat: false };
+
+function openCountdownModal(cd) {
+  modalState = {
+    photo: cd?.photo || null,
+    gradient: cd?.gradient || COUNTDOWN_GRADIENTS[0],
+    category: cd?.category || 'birthday',
+    repeat: cd?.repeat || false
+  };
+
+  const lang = getCurrentLanguage();
   const categories = ['birthday', 'anniversary', 'deadline', 'holiday', 'event', 'other'];
 
-  return `<div class="card" id="cdForm">
-    <h3>${cd ? t('countdown_edit') : t('countdown_add')}</h3>
-    <div class="fields">
+  const modal = document.createElement('div');
+  modal.className = 'cd-modal';
+  modal.id = 'cdModal';
+  modal.innerHTML = `
+    <div class="cd-form" onclick="event.stopPropagation()">
+      <div class="row between" style="align-items: center; margin-bottom: 16px;">
+        <h2 style="margin: 0;">${cd ? t('countdown_edit') : t('countdown_add')}</h2>
+        <button class="cd-icon-btn" id="closeCdModal" style="background: var(--panel-2); color: var(--ink);">×</button>
+      </div>
+
+      <div class="cd-preview" id="cdPreview"></div>
+
       <label>${t('countdown_title_label')}
-        <input type="text" id="cdTitle" value="${cd ? esc(cd.title) : ''}" placeholder="${esc(t('countdown_title_placeholder'))}">
+        <input type="text" id="cdTitle" value="${cd ? esc(cd.title) : ''}" placeholder="${esc(t('countdown_title_placeholder'))}" autofocus>
       </label>
+
       <label>${t('countdown_date_label')}
         <input type="date" id="cdDate" value="${cd ? esc(cd.date) : ''}">
       </label>
+
+      <label>${lang === 'ms' ? 'Foto Latar (Pilihan)' : 'Background Photo (Optional)'}
+        <label class="photo-upload" for="cdPhoto">
+          <div class="photo-upload-icon">📸</div>
+          <div id="photoLabel">${modalState.photo ? (lang === 'ms' ? '✓ Foto dipilih' : '✓ Photo selected') : (lang === 'ms' ? 'Tap untuk pilih foto' : 'Tap to choose photo')}</div>
+          <input type="file" id="cdPhoto" accept="image/*">
+        </label>
+      </label>
+
+      ${modalState.photo ? '' : `
+      <label>${lang === 'ms' ? 'Atau Pilih Warna' : 'Or Choose Color'}
+        <div class="gradient-grid" id="gradientGrid">
+          ${COUNTDOWN_GRADIENTS.map((g, i) => `<button type="button" class="gradient-btn ${g === modalState.gradient ? 'selected' : ''}" data-gradient="${esc(g)}" style="background: ${g};"></button>`).join('')}
+        </div>
+      </label>
+      `}
+
+      <label>${t('countdown_category_label')}
+        <div class="category-grid">
+          ${categories.map((cat) => `
+            <button type="button" class="category-btn ${cat === modalState.category ? 'selected' : ''}" data-category="${cat}">
+              <span class="category-btn-emoji">${CAT_EMOJI[cat]}</span>
+              ${t(`countdown_category_${cat}`).replace(/^[^\s]+\s/, '')}
+            </button>
+          `).join('')}
+        </div>
+      </label>
+
+      <div class="toggle-row">
+        <label for="cdRepeat">${t('countdown_repeat_label')}</label>
+        <div class="toggle-switch ${modalState.repeat ? 'on' : ''}" id="cdRepeatToggle"></div>
+      </div>
+
+      <div class="actions" style="margin-top: 24px;">
+        <button class="btn ghost" id="cancelCdModal" style="flex: 1;">${t('countdown_cancel')}</button>
+        <button class="btn primary" id="saveCdModal" style="flex: 2;">${t('countdown_save')}</button>
+      </div>
     </div>
-    <label>${t('countdown_category_label')}
-      <select id="cdCategory">
-        ${categories.map((cat) => `<option value="${cat}" ${cd && cd.category === cat ? 'selected' : ''}>${t(`countdown_category_${cat}`)}</option>`).join('')}
-      </select>
-    </label>
-    <label class="inline">
-      <input type="checkbox" id="cdRepeat" ${cd && cd.repeat ? 'checked' : ''}>
-      ${t('countdown_repeat_label')}
-    </label>
-    <div class="actions">
-      <button class="btn ghost" id="cancelCdForm">${t('countdown_cancel')}</button>
-      <button class="btn primary" id="saveCdForm">${t('countdown_save')}</button>
-    </div>
-  </div>`;
+  `;
+
+  document.body.appendChild(modal);
+  modal.onclick = closeCountdownModal;
+
+  const updatePreview = () => {
+    const title = $('#cdTitle').value || (lang === 'ms' ? 'Hari Jadi Isteri' : 'Wife Birthday');
+    const date = $('#cdDate').value;
+    let daysDisplay = '81';
+    let timeDisplay = '9 hrs, 2 min';
+
+    if (date) {
+      const { days, hours, minutes } = timeRemaining(date);
+      if (days === 0) { daysDisplay = lang === 'ms' ? 'Hari Ini!' : 'Today!'; timeDisplay = ''; }
+      else if (days < 0) { daysDisplay = `${Math.abs(days)} ${lang === 'ms' ? 'hari lepas' : 'days ago'}`; timeDisplay = ''; }
+      else { daysDisplay = `${days} ${lang === 'ms' ? 'hari' : 'days'}`; timeDisplay = `${hours} ${lang === 'ms' ? 'jam' : 'hrs'}, ${minutes} ${lang === 'ms' ? 'minit' : 'min'}`; }
+    }
+
+    const bgHtml = modalState.photo
+      ? `<div class="cd-bg" style="background-image: url('${modalState.photo}');"></div>`
+      : `<div class="cd-gradient-bg" style="background: ${modalState.gradient};"></div>`;
+
+    $('#cdPreview').innerHTML = `
+      ${bgHtml}
+      <div class="cd-overlay"></div>
+      <div class="cd-content">
+        <div>
+          <h3 class="cd-title">${esc(title)}</h3>
+          <div class="cd-meta-badges">
+            ${modalState.repeat ? `<span class="cd-badge repeating">${lang === 'ms' ? 'Berulang' : 'Repeating'}</span>` : ''}
+          </div>
+        </div>
+        <div class="cd-bottom">
+          <div class="cd-days">${daysDisplay}</div>
+          ${timeDisplay ? `<div class="cd-time">${timeDisplay}</div>` : ''}
+        </div>
+      </div>
+    `;
+  };
+
+  updatePreview();
+
+  $('#cdTitle').addEventListener('input', updatePreview);
+  $('#cdDate').addEventListener('change', updatePreview);
+
+  $('#cdPhoto').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      toast(lang === 'ms' ? 'Foto terlalu besar. Max 2MB.' : 'Photo too large. Max 2MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      // Compress via canvas
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxDim = 800;
+        let w = img.width, h = img.height;
+        if (w > h && w > maxDim) { h = h * maxDim / w; w = maxDim; }
+        else if (h > maxDim) { w = w * maxDim / h; h = maxDim; }
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        modalState.photo = canvas.toDataURL('image/jpeg', 0.75);
+        $('#photoLabel').textContent = lang === 'ms' ? '✓ Foto dipilih' : '✓ Photo selected';
+        updatePreview();
+        // Hide gradient picker if photo chosen
+        const gg = $('#gradientGrid');
+        if (gg) gg.closest('label').style.display = 'none';
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  $$('#gradientGrid .gradient-btn').forEach((btn) => {
+    btn.onclick = () => {
+      modalState.gradient = btn.dataset.gradient;
+      modalState.photo = null;
+      $$('#gradientGrid .gradient-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      $('#photoLabel').textContent = lang === 'ms' ? 'Tap untuk pilih foto' : 'Tap to choose photo';
+      updatePreview();
+    };
+  });
+
+  $$('.category-btn').forEach((btn) => {
+    btn.onclick = () => {
+      modalState.category = btn.dataset.category;
+      $$('.category-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+    };
+  });
+
+  $('#cdRepeatToggle').onclick = () => {
+    modalState.repeat = !modalState.repeat;
+    $('#cdRepeatToggle').classList.toggle('on', modalState.repeat);
+    updatePreview();
+  };
+
+  $('#closeCdModal').onclick = closeCountdownModal;
+  $('#cancelCdModal').onclick = closeCountdownModal;
+  $('#saveCdModal').onclick = saveCountdownForm;
+}
+
+function closeCountdownModal() {
+  const modal = $('#cdModal');
+  if (modal) modal.remove();
+  editingCountdown = null;
 }
 
 function saveCountdownForm() {
   const title = $('#cdTitle').value.trim();
   const date = $('#cdDate').value;
-  const category = $('#cdCategory').value;
-  const repeat = $('#cdRepeat').checked;
 
   if (!title || !date) {
     toast(getCurrentLanguage() === 'ms' ? 'Sila isi tajuk dan tarikh.' : 'Please fill in title and date.');
     return;
   }
 
-  const data = { title, date, category, repeat };
-  const wasEditing = editingCountdown;
+  const data = {
+    title, date,
+    category: modalState.category,
+    repeat: modalState.repeat,
+    photo: modalState.photo || null,
+    gradient: modalState.photo ? null : modalState.gradient
+  };
 
-  // Tutup borang dahulu, supaya render yang dicetuskan oleh simpanan betul.
-  countdownFormOpen = false;
-  editingCountdown = null;
+  const wasEditing = editingCountdown;
+  closeCountdownModal();
 
   if (wasEditing) store.updateCountdown(wasEditing.id, data);
   else store.addCountdown(data);
