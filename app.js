@@ -4,6 +4,9 @@ import { store } from './store.js';
 import { t, setLanguage, getCurrentLanguage } from './i18n.js';
 import { ICON } from './icons.js';
 import { openCrop } from './crop.js';
+import { loadSession, getSession, signIn, signUp, signOut, persistSession, pushSnapshot, pullSnapshot } from './supabase.js';
+
+loadSession();
 
 const icon = (name, cls = '') => `<span class="ic ${cls}">${ICON[name] || ''}</span>`;
 
@@ -934,8 +937,63 @@ function renderSettings() {
     </div>
 
     <div class="settings-section">
-      <h3>${lang === 'ms' ? 'Tentang' : 'About'}</h3>
-      <div class="settings-group">
+      <h3>${lang === 'ms' ? 'Sync Supabase' : 'Supabase Sync'}</h3>
+      <div class="settings-group" id="syncGroup">
+        ${getSession() ? `
+        <div class="settings-row">
+          <div class="settings-row-left">
+            <div class="settings-row-icon" style="background:rgba(110,231,183,.15);color:var(--mint)">${icon('database')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${getSession().user?.email || 'Logged in'}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Disambungkan' : 'Connected'}</p>
+            </div>
+          </div>
+        </div>
+        <div class="settings-row" id="pushRow" style="cursor:pointer">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('upload')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${lang === 'ms' ? 'Tolak ke Supabase' : 'Push to Supabase'}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Simpan data ke awan' : 'Save data to cloud'}</p>
+            </div>
+          </div>
+        </div>
+        <div class="settings-row" id="pullRow" style="cursor:pointer">
+          <div class="settings-row-left">
+            <div class="settings-row-icon">${icon('download')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title">${lang === 'ms' ? 'Tarik dari Supabase' : 'Pull from Supabase'}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Muatkan data dari awan' : 'Load data from cloud'}</p>
+            </div>
+          </div>
+        </div>
+        <div class="settings-row" id="signOutRow" style="cursor:pointer">
+          <div class="settings-row-left">
+            <div class="settings-row-icon" style="background:rgba(251,113,133,.12);color:var(--bad)">${icon('close')}</div>
+            <div class="settings-row-text">
+              <p class="settings-row-title" style="color:var(--bad)">${lang === 'ms' ? 'Log Keluar' : 'Sign Out'}</p>
+            </div>
+          </div>
+        </div>` : `
+        <div class="settings-row">
+          <div class="settings-row-left" style="flex-direction:column;align-items:flex-start;gap:10px;width:100%">
+            <div class="settings-row-text">
+              <p class="settings-row-title">${lang === 'ms' ? 'Log masuk untuk sync' : 'Sign in to sync'}</p>
+              <p class="settings-row-sub">${lang === 'ms' ? 'Simpan data merentas peranti' : 'Save data across devices'}</p>
+            </div>
+            <input type="email" id="sbEmail" placeholder="email@example.com" style="width:100%;margin:0">
+            <input type="password" id="sbPass" placeholder="${lang === 'ms' ? 'Kata laluan' : 'Password'}" style="width:100%;margin:0">
+            <div style="display:flex;gap:8px;width:100%">
+              <button class="btn primary sm" id="sbSignIn" style="flex:1">${lang === 'ms' ? 'Log Masuk' : 'Sign In'}</button>
+              <button class="btn ghost sm" id="sbSignUp" style="flex:1">${lang === 'ms' ? 'Daftar' : 'Sign Up'}</button>
+            </div>
+          </div>
+        </div>`}
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <h3>${lang === 'ms' ? 'Tentang' : 'About'}</h3>      <div class="settings-group">
         <div class="settings-row">
           <div class="settings-row-left">
             <div class="settings-row-icon">${icon('info')}</div>
@@ -1016,6 +1074,40 @@ function bindSettingsEvents() {
       store.clearDone();
       toast(t('toast_cleared'));
     }
+  });
+
+  // Supabase auth
+  const lang = getCurrentLanguage();
+  const sbAction = async (fn, label) => {
+    try { await fn(); persistSession(); renderSettings(); toast(label); }
+    catch (e) { toast(e.message || t('toast_error')); }
+  };
+
+  $('#sbSignIn')?.addEventListener('click', () => {
+    const em = $('#sbEmail')?.value.trim(), pw = $('#sbPass')?.value;
+    if (!em || !pw) return;
+    sbAction(() => signIn(em, pw), lang === 'ms' ? 'Log masuk berjaya' : 'Signed in');
+  });
+  $('#sbSignUp')?.addEventListener('click', () => {
+    const em = $('#sbEmail')?.value.trim(), pw = $('#sbPass')?.value;
+    if (!em || !pw) return;
+    sbAction(() => signUp(em, pw), lang === 'ms' ? 'Akaun dicipta' : 'Account created');
+  });
+  $('#signOutRow')?.addEventListener('click', () => {
+    sbAction(signOut, lang === 'ms' ? 'Log keluar' : 'Signed out');
+  });
+  $('#pushRow')?.addEventListener('click', async () => {
+    try { await pushSnapshot(store.snapshot()); toast(lang === 'ms' ? 'Data ditolak ke awan ✓' : 'Pushed to cloud ✓'); }
+    catch (e) { toast(e.message); }
+  });
+  $('#pullRow')?.addEventListener('click', async () => {
+    try {
+      const row = await pullSnapshot();
+      if (!row) { toast(lang === 'ms' ? 'Tiada data di awan.' : 'No cloud data found.'); return; }
+      store.replaceAll(row.data);
+      toast(lang === 'ms' ? 'Data ditarik dari awan ✓' : 'Pulled from cloud ✓');
+      refreshUI();
+    } catch (e) { toast(e.message); }
   });
 }
 
