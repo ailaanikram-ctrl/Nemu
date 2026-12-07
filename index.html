@@ -2,7 +2,7 @@
 <html lang="ms">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0a0812">
 <meta name="description" content="Nemu: tampal satu arahan, dapat tugasan yang jelas. Berfungsi luar talian.">
 <title>Nemu</title>
@@ -94,6 +94,7 @@
 
 <nav class="mobilebar" id="mobileNav" aria-label="Navigasi mudah alih"></nav>
 
+<script>['gesturestart','gesturechange','gestureend'].forEach(ev=>document.addEventListener(ev,e=>e.preventDefault()));</script>
 <script type="module" src="./app.js"></script>
 </body>
 </html>

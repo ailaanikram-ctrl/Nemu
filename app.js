@@ -3,6 +3,7 @@ import { understand, toICS, nextOccurrence, VERSION } from './interpreter.js';
 import { store } from './store.js';
 import { t, setLanguage, getCurrentLanguage } from './i18n.js';
 import { ICON } from './icons.js';
+import { openCrop } from './crop.js';
 
 const icon = (name, cls = '') => `<span class="ic ${cls}">${ICON[name] || ''}</span>`;
 
@@ -720,33 +721,21 @@ function openCountdownModal(cd) {
   $('#cdTitle').addEventListener('input', updatePreview);
   $('#cdDate').addEventListener('change', updatePreview);
 
-  $('#cdPhoto').addEventListener('change', (e) => {
+  $('#cdPhoto').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
       toast(lang === 'ms' ? 'Foto terlalu besar. Max 5MB.' : 'Photo too large. Max 5MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxDim = 1000;
-        let w = img.width, h = img.height;
-        if (w > h && w > maxDim) { h = h * maxDim / w; w = maxDim; }
-        else if (h > maxDim) { w = w * maxDim / h; h = maxDim; }
-        canvas.width = w; canvas.height = h;
-        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        modalState.photo = canvas.toDataURL('image/jpeg', 0.78);
-        $('#photoLabel').textContent = lang === 'ms' ? '✓ Foto dipilih · tap untuk tukar' : '✓ Photo selected · tap to change';
-        $('#photoTools').style.display = '';
-        $('#gradientLabel').style.display = 'none';
-        updatePreview();
-      };
-      img.src = ev.target.result;
-    };
-    reader.readAsDataURL(file);
+    const prevEl = $('#cdPreview');
+    const ratio = (prevEl?.clientWidth || 16) / (prevEl?.clientHeight || 9);
+    const cropped = await openCrop(file, ratio);
+    if (!cropped) return;
+    modalState.photo = cropped;
+    $('#photoLabel').textContent = lang === 'ms' ? '✓ Foto dipilih · tap untuk tukar' : '✓ Photo selected · tap to change';
+    $('#photoTools').style.display = '';
+    $('#gradientLabel').style.display = 'none';
   });
 
   $('#removePhoto').onclick = () => {
